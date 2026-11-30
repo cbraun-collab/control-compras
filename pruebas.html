@@ -132,7 +132,7 @@
       <button class="tab" data-view="admconc" data-modulo="Administración">Conciliación bancaria</button>
       <button class="tab" data-view="admpre" data-modulo="Administración">Pre-balance</button>
       <button class="tab" data-view="admtras" data-modulo="Administración">Traspasos de bodega</button>
-      <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="cierre">Cierre mensual</button>
+      <button class="tab" data-view="admcierre" data-modulo="Administración">Cierre mensual</button>
       <button class="tab" data-view="admaccesos" data-modulo="Administración">Accesos</button>
     </div>
   </nav>
@@ -619,6 +619,14 @@
         </div>
       </div>
       <div id="trSalida"></div>
+    </section>
+
+    <section id="view-admcierre" class="view hidden">
+      <div class="card">
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Pasos del cierre del mes (primeros 5 días hábiles). La conciliación se revisa sola con lo guardado; el resto lo marca Claudia o Carlos, con una nota si hace falta. «Abrir» lleva a la pantalla de cada paso.</p>
+        <div style="display:flex;gap:8px;align-items:flex-end"><div style="width:140px"><label>Mes</label><input id="ciMes" type="month" onchange="cargarCierre()"></div></div>
+      </div>
+      <div id="ciSalida"></div>
     </section>
 
     <section id="view-admpend" class="view hidden">
@@ -3218,6 +3226,43 @@ function descargarTraspasosExcel() {
   XLSX.writeFile(wb, 'Traspasos_Bodega_' + r.mes + '.xlsx');
 }
 document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => { if (btn.dataset.view === 'admtras') iniciarTraspasos(); }));
+
+
+/* ---------------- Cierre mensual (30-11-2026) ---------------- */
+let cierreRes = null;
+function iniciarCierre() {
+  const el = document.getElementById('ciMes');
+  if (!el.value) { const d = new Date(); d.setDate(0); el.value = d.toISOString().slice(0, 7); }   // por defecto, el mes anterior
+  cargarCierre();
+}
+async function cargarCierre() {
+  document.getElementById('ciSalida').innerHTML = '<div class="card">Cargando…</div>';
+  const r = await callAdmin('estadoCierre', { mes: document.getElementById('ciMes').value });
+  if (!r.ok) { document.getElementById('ciSalida').innerHTML = '<div class="card" style="color:#B91C1C">' + escA(r.error) + '</div>'; return; }
+  cierreRes = r; dibujarCierre();
+}
+function dibujarCierre() {
+  const r = cierreRes, listos = r.pasos.filter(p => p.estado === 'Listo' || p.estado === 'No aplica').length;
+  const col = { 'Pendiente': '#B91C1C', 'En curso': '#B45309', 'Listo': '#15803D', 'No aplica': '#6B7280' };
+  const c = r.conciliacion, bancos = ['SANTANDER', 'BCI', 'ITAU'];
+  const auto = '<div style="font-size:12px;margin-top:4px">' + bancos.map(b => c.bancos[b] ? (NOMBRE_BANCO[b] + ': ' + (c.bancos[b].sinExplicar ? '<span style="color:#B91C1C">sin explicar ' + fmt$(c.bancos[b].sinExplicar) + '</span>' : '<span style="color:#15803D">cuadrada</span>')) : NOMBRE_BANCO[b] + ': <span style="color:#B91C1C">no guardada</span>').join(' · ') +
+    (c.pendientes ? ' · ' + c.pendientes + ' pendientes, ' + c.sinRevisar + ' sin revisar' : '') + '</div>';
+  document.getElementById('ciSalida').innerHTML = '<div class="card"><h3 style="margin:0 0 4px;color:#003B49">Cierre de ' + r.mes + ' · ' + listos + ' de ' + r.pasos.length + ' pasos listos</h3>' +
+    '<div style="height:8px;background:#E5E7EB;border-radius:4px;margin:6px 0 10px"><div style="height:8px;width:' + Math.round(100 * listos / r.pasos.length) + '%;background:#15803D;border-radius:4px"></div></div>' +
+    '<table><thead><tr><th>#</th><th>Paso</th><th>Estado</th><th>Nota</th><th></th></tr></thead><tbody>' +
+    r.pasos.map((p, i) => '<tr><td>' + (i + 1) + '</td><td style="font-size:13px">' + escA(p.texto) + (p.id === 'conciliacion' ? auto : '') + (p.por ? '<div style="font-size:11px;color:#6B7280">' + escA(p.estado + ' · ' + p.por + ' · ' + p.fecha) + '</div>' : '') + '</td>' +
+      '<td><select style="width:auto;font-size:12px;color:' + col[p.estado] + ';font-weight:600" onchange="marcarCierreUI(\'' + p.id + '\',this.value,null)">' + r.estados.map(e => '<option' + (e === p.estado ? ' selected' : '') + '>' + e + '</option>').join('') + '</select></td>' +
+      '<td><input style="font-size:12px;min-width:150px" value="' + escA(p.nota) + '" onchange="marcarCierreUI(\'' + p.id + '\',null,this.value)"></td>' +
+      '<td>' + (p.vista ? '<button class="secondary" style="width:auto;margin:0;font-size:12px" onclick="irVistaAdm(\'' + p.vista + '\')">Abrir</button>' : '') + '</td></tr>').join('') +
+    '</tbody></table><p style="font-size:12px;color:#6B7280;margin:8px 0 0">Nada se sube solo: cada archivo lo revisa e importa Claudia. Cuando todos los pasos estén listos, el mes queda cerrado en el sistema.</p></div>';
+}
+async function marcarCierreUI(paso, estado, nota) {
+  const r = await callAdmin('marcarCierre', { mes: cierreRes.mes, paso, estado: estado || undefined, nota: nota === null ? undefined : nota });
+  if (!r.ok) { toast(r.error); return; }
+  toast('Anotado.'); cargarCierre();
+}
+function irVistaAdm(v) { const b = document.querySelector('nav .tab[data-view="' + v + '"]'); if (b) b.click(); }
+document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => { if (btn.dataset.view === 'admcierre') iniciarCierre(); }));
 
 /* ---------------- Rendimiento de ingenieros (26-11-2026) ----------------
    Fuente: «Centros de Costos» del flujo (solo lectura), mismos criterios que «analisis detallado».
