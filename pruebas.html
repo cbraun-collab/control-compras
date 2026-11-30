@@ -131,6 +131,7 @@
       <button class="tab" data-view="admoc" data-modulo="Administración">Reporte de OC</button>
       <button class="tab" data-view="admconc" data-modulo="Administración">Conciliación bancaria</button>
       <button class="tab" data-view="admpre" data-modulo="Administración">Pre-balance</button>
+      <button class="tab" data-view="admtras" data-modulo="Administración">Traspasos de bodega</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="cierre">Cierre mensual</button>
       <button class="tab" data-view="admaccesos" data-modulo="Administración">Accesos</button>
     </div>
@@ -606,6 +607,18 @@
         <div id="preArchivos" style="font-size:13px;margin-top:8px"></div>
       </div>
       <div id="preSalida"></div>
+    </section>
+
+    <section id="view-admtras" class="view hidden">
+      <div class="card">
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Reparte cada mes el material que bodega entregó a las obras (regla de oro, manual §2). Lo que salió del <b>stock de bodega</b> pasa del centro BODFAERES001 a la obra; lo <b>prestado o cedido</b> por otra obra pasa de esa obra a la que lo recibió. Lo comprado con OC de la misma obra no se traspasa. Debe y Haber van a Costo de obra 4510301029, cada uno con su centro. <b>Solo calcula:</b> Claudia revisa el Excel y lo importa en Defontana (Importadores → Comprobantes).</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <div style="width:140px"><label>Mes</label><input id="trMes" type="month"></div>
+          <button class="primary" style="width:auto;margin:0" onclick="calcularTraspasosUI(this)">Calcular</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="descargarTraspasosExcel()">Descargar Excel para Defontana</button>
+        </div>
+      </div>
+      <div id="trSalida"></div>
     </section>
 
     <section id="view-admpend" class="view hidden">
@@ -3160,6 +3173,51 @@ function descargarPrebalanceExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), 'Detalle por cuenta');
   XLSX.writeFile(wb, 'PreBalance_' + r.act.hasta.slice(0, 7) + '_(no_oficial).xlsx');
 }
+
+
+/* ---------------- Traspaso mensual bodega → obra (30-11-2026) ----------------
+   Calcula (no graba) el comprobante TRASPASO del mes para el importador de comprobantes de Defontana. */
+let trasRes = null;
+function iniciarTraspasos() { const el = document.getElementById('trMes'); if (!el.value) el.value = new Date().toISOString().slice(0, 7); }
+async function calcularTraspasosUI(btn) {
+  btn.disabled = true; document.getElementById('trSalida').innerHTML = '<div class="card">Calculando…</div>';
+  try {
+    const r = await callAdmin('traspasosBodegaMes', { mes: document.getElementById('trMes').value });
+    if (!r.ok) { document.getElementById('trSalida').innerHTML = '<div class="card" style="color:#B91C1C">' + escA(r.error) + '</div>'; return; }
+    trasRes = r; dibujarTraspasos();
+  } finally { btn.disabled = false; }
+}
+function dibujarTraspasos() {
+  const r = trasRes, tdR = v => '<td style="text-align:right;white-space:nowrap">' + fmt$(v) + '</td>';
+  const tras = r.lineas.filter(l => l.traspasa), total = r.comprobantes.reduce((s, c) => s + c.total, 0);
+  let html = '<div class="card"><h3 style="margin:0 0 6px;color:#003B49">Traspasos de ' + r.mes + ' · fecha del comprobante ' + r.fecha + '</h3>' +
+    '<p style="font-size:13px;margin:0 0 6px">' + r.comprobantes.length + ' comprobante(s) por ' + fmt$(total) + '. Lo comprado con OC de la misma obra (' + fmt$(r.yaEnObra) + ') no se traspasa: ya está en su centro por la factura.</p>' +
+    (r.sinCosto ? '<p style="color:#B91C1C;font-size:12px">' + r.sinCosto + ' línea(s) sin costo: falta el valor unitario en Inventario o un precio de compra. Corrígelo antes de importar.</p>' : '') +
+    (r.comprobantes.length ? '<table><thead><tr><th>N°</th><th>Obra (Debe)</th><th>Centro origen (Haber)</th><th style="text-align:right">Monto</th></tr></thead><tbody>' +
+      r.comprobantes.map((c, i) => Object.entries(c.origenes).map(([o, m], j) => '<tr><td>' + (j ? '' : 'A' + (i + 1)) + '</td><td>' + (j ? '' : escA(c.obra + ' · ' + c.centro)) + '</td><td>' + escA(o === r.centroBodega ? o + ' (bodega)' : o) + '</td>' + tdR(m) + '</tr>').join('')).join('') + '</tbody></table>' : '<p style="font-size:12px">No hay nada que traspasar este mes.</p>') + '</div>';
+  html += '<div class="card"><b>Detalle de entregas del mes (' + r.lineas.length + ' líneas)</b><div style="overflow-x:auto"><table><thead><tr><th>Fecha</th><th>Entrega</th><th>REQ</th><th>Artículo</th><th style="text-align:right">Cant.</th><th style="text-align:right">Costo u.</th><th style="text-align:right">Monto</th><th>Origen</th><th>De → a</th></tr></thead><tbody>' +
+    r.lineas.map(l => '<tr' + (l.traspasa ? '' : ' style="color:#6B7280"') + '><td>' + fDMA(l.fecha) + '</td><td style="font-size:11px">' + escA(l.entrega) + '</td><td>' + escA(l.req) + '</td><td style="font-size:12px">' + escA(l.codigo + ' ' + l.descripcion) + '</td><td style="text-align:right">' + l.cantidad + ' ' + escA(l.unidad) + '</td>' + tdR(l.precio) + tdR(l.monto) +
+      '<td style="font-size:11px">' + escA(l.tipo) + (l.documento ? '<br>' + escA(l.documento) : '') + '<br><i>' + escA(l.fuente) + '</i></td><td style="font-size:11px">' + escA(l.centroOrigen + ' → ' + l.centroDestino) + (l.traspasa ? '' : '<br>(no se traspasa)') + '</td></tr>').join('') + '</tbody></table></div></div>';
+  document.getElementById('trSalida').innerHTML = html;
+}
+function descargarTraspasosExcel() {
+  const r = trasRes; if (!r || !r.comprobantes.length) { toast('No hay traspasos para descargar.'); return; }
+  const cab = ['Número', 'Tipo Comprobante', 'Moneda comprobante', 'Fecha', 'Línea', 'Cuenta', 'Comentario', 'Glosa', 'Debe moneda principal', 'Haber moneda principal', 'Debe moneda secundaria', 'Haber moneda secundaria', 'Tasa cambio', 'Código de Ficha', 'Cancelar Documento', 'Tipo de Documento', 'Número de Documento', 'Serie de Documento', 'Vencimiento de Docto.', 'Centro de Negocios', 'Clasificador 1', 'Clasificador 2', 'Moneda referencia', 'Tasa referencia', 'Tipo de movimiento', 'Número de movimiento', 'Codigo Legal', 'Nombre', 'Giro', 'Dirección', 'Ciudad', 'Rubro', 'actividad flujo efectivo', 'concepto flujo efectivo'];
+  const filas = [cab], vacio = () => new Array(cab.length).fill('');
+  r.comprobantes.forEach((c, i) => {
+    const glosa = ('Traspaso bodega a ' + c.obra + ' ' + r.mes).slice(0, 100);
+    let n = 0;
+    const linea = (debe, haber, centro) => { const f = vacio(); f[0] = 'A' + (i + 1); f[1] = 'TRASPASO'; f[3] = r.fecha; f[4] = ++n; f[5] = r.cuenta; f[6] = 'Generado por el sistema de bodega'; f[7] = glosa; f[8] = debe; f[9] = haber; f[19] = centro; filas.push(f); };
+    linea(c.total, 0, c.centro);
+    Object.entries(c.origenes).forEach(([o, m]) => linea(0, m, o));
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filas), 'Importador');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Fecha', 'Entrega', 'REQ', 'Obra', 'Código', 'Descripción', 'Cantidad', 'Unidad', 'Costo unitario', 'Monto', 'Origen', 'Documento', 'Fuente del costo', 'Centro origen', 'Centro destino', 'Se traspasa']]
+    .concat(r.lineas.map(l => [fDMA(l.fecha), l.entrega, l.req, l.obra, l.codigo, l.descripcion, l.cantidad, l.unidad, l.precio, l.monto, l.tipo, l.documento, l.fuente, l.centroOrigen, l.centroDestino, l.traspasa ? 'Sí' : 'No']))), 'Detalle');
+  XLSX.writeFile(wb, 'Traspasos_Bodega_' + r.mes + '.xlsx');
+}
+document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => { if (btn.dataset.view === 'admtras') iniciarTraspasos(); }));
 
 /* ---------------- Rendimiento de ingenieros (26-11-2026) ----------------
    Fuente: «Centros de Costos» del flujo (solo lectura), mismos criterios que «analisis detallado».
