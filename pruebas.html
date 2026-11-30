@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Control Compras SENERCOM</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <link rel="manifest" href="manifest.json">
 <style>
   :root { --teal:#003B49; --orange:#CF4520; --grey:#4A6068; }
@@ -128,7 +129,7 @@
       <button class="tab" data-view="admcentros" data-modulo="Administración">Centros de costo</button>
       <button class="tab" data-view="admcreditos" data-modulo="Administración">Créditos y tarjetas</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="oc">Reporte de OC</button>
-      <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="conc">Conciliación bancaria</button>
+      <button class="tab" data-view="admconc" data-modulo="Administración">Conciliación bancaria</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="pre">Pre-balance</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="cierre">Cierre mensual</button>
       <button class="tab" data-view="admaccesos" data-modulo="Administración">Accesos</button>
@@ -547,6 +548,27 @@
         <div id="accForm" style="display:none;gap:8px;align-items:flex-end;margin-bottom:8px"><div style="flex:1;max-width:320px"><label>Agregar correo</label><input id="accNuevo" placeholder="nombre@senercom.cl"></div><button class="primary" style="width:auto" onclick="agregarAccesoUI()">Autorizar</button></div>
         <div id="accLista"></div>
       </div>
+    </section>
+
+    <section id="view-admconc" class="view hidden">
+      <div class="card">
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Cruza la <b>cartola</b> de cada banco con el <b>libro mayor de Defontana</b> (cuentas 1110102002 Santander, 1110102004 BCI y 1110102005 Itaú) por monto y fecha (±7 días). También reconoce pagos agrupados: remuneraciones, comisiones del mes y consumos básicos. Los archivos se leen en este computador y <b>no se suben</b>; solo se guarda el resultado con tus notas.</p>
+        <ol style="font-size:12px;margin:0 0 8px;padding-left:18px">
+          <li>Elige la(s) cartola(s) del mes en Excel (Santander, BCI Pyme o Itaú, tal como las descarga el banco) <b>y</b> el libro mayor de Defontana del mismo período (Contabilidad → Informes → Libro Mayor → Exportar; puede ser del año completo).</li>
+          <li>Presiona <b>Conciliar</b>. Revisa los pendientes y los pareos por suma.</li>
+          <li><b>Guardar en el sistema</b> y anota el estado y la nota de cada pendiente. Al repetir el mismo mes se conservan las notas.</li>
+        </ol>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="secondary" style="width:auto;margin:0;padding:8px 12px;cursor:pointer;border:2px solid #CF4520;border-radius:6px;color:#CF4520;font-weight:600">📎 Elegir archivos<input type="file" multiple accept=".xls,.xlsx" style="display:none" onchange="concLeerArchivos(this)"></label>
+          <button class="primary" style="width:auto;margin:0" onclick="conciliarUI()">Conciliar</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="guardarConciliacionUI(this)">Guardar en el sistema</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="descargarConciliacionExcel()">Descargar Excel</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="concLimpiar()">Limpiar</button>
+        </div>
+        <div id="concArchivos" style="font-size:13px;margin-top:8px"></div>
+      </div>
+      <div id="concSalida"></div>
+      <div class="card"><b>Conciliaciones guardadas</b><div id="concHist" style="margin-top:6px"></div></div>
     </section>
 
     <section id="view-admpend" class="view hidden">
@@ -2370,6 +2392,379 @@ document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click
   if (v === 'admcreditos') cargarCreditosUI();
   if (v === 'admpend') { const p = ADM_PEND[btn.dataset.pend]; document.getElementById('admPendTxt').innerHTML = '<h3 style="margin:0 0 6px;color:#003B49">' + p[0] + ' <span class="badge" style="background:#FEF3C7;color:#B45309">en construcción</span></h3><p style="font-size:13px">' + p[1] + '</p><p style="font-size:12px;color:#6B7280">' + p[2] + '</p>'; }
 }));
+
+/* ===== Conciliación bancaria: lectores de cartolas y libro mayor Defontana =====
+   Funciona en el navegador (con SheetJS en window.XLSX) y en node (para pruebas). */
+var CONC = (function () {
+  var CUENTAS_BANCO = {
+    SANTANDER: { cuenta: '1110102002', nombre: 'Santander' },
+    BCI:       { cuenta: '1110102004', nombre: 'BCI' },
+    ITAU:      { cuenta: '1110102005', nombre: 'Itaú' }
+  };
+
+  function txt(v) { return v == null ? '' : String(v).trim(); }
+  function sinAcento(s) { return txt(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); }
+  // Pesos chilenos: sin decimales. Quita $, puntos, comas y espacios; respeta el signo.
+  function monto(v) {
+    if (typeof v === 'number') return Math.round(v);
+    var s = txt(v); if (!s) return 0;
+    var neg = /^-|\(.*\)|-$/.test(s.replace(/\$\s*/g, ''));
+    var d = s.replace(/[^0-9]/g, '');
+    return d ? (neg ? -1 : 1) * parseInt(d, 10) : 0;
+  }
+  function fechaISO(s, anioDefecto) {
+    s = txt(s);
+    var m = s.match(/^(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/);
+    if (!m) return '';
+    var a = m[3] ? (m[3].length === 2 ? '20' + m[3] : m[3]) : String(anioDefecto || '');
+    if (!a) return '';
+    return a + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  }
+  function rutDe(desc) {
+    var m = txt(desc).match(/(\d{1,2}\.?\d{3}\.?\d{3}-[\dkK])/);
+    if (m) return m[1].replace(/\./g, '').toUpperCase().replace(/^0+/, '');
+    return '';
+  }
+  function filaCon(a, re, desde) {
+    for (var i = desde || 0; i < a.length; i++) if (re.test(a[i].map(sinAcento).join('|'))) return i;
+    return -1;
+  }
+  function col(fila, re) {
+    for (var j = 0; j < fila.length; j++) if (re.test(sinAcento(fila[j]))) return j;
+    return -1;
+  }
+
+  /* ---- Detecta el banco y lee la cartola (matriz de filas de SheetJS) ---- */
+  function leerCartola(a) {
+    var todo = a.slice(0, 30).map(function (r) { return r.map(sinAcento).join('|'); }).join('\n');
+    if (/CARTOLAS HISTORICAS DE CUENTAS CORRIENTES/.test(todo)) return santander_(a);
+    if (/ITAU/.test(todo)) return itau_(a);
+    if (/CARTOLA DE CUENTA CORRIENTE|DEPOSITOS Y ABONO/.test(todo) || filaCon(a, /DEPOSITOS Y ABONO/) >= 0) return bci_(a);
+    throw new Error('No reconozco el formato de la cartola (se esperan Santander, BCI Pyme o Itaú en Excel).');
+  }
+
+  function santander_(a) {
+    var r = { banco: 'SANTANDER', movimientos: [], desdeExclusivo: true };
+    a.forEach(function (f) {
+      var t = f.join(' ');
+      var m = t.match(/Fecha desde:\s*(\d{2}\/\d{2}\/\d{4})/); if (m) r.desde = fechaISO(m[1]);
+      m = t.match(/Fecha hasta:\s*(\d{2}\/\d{2}\/\d{4})/); if (m) r.hasta = fechaISO(m[1]);
+      m = t.match(/Cuenta Corriente N.:\s*([\d\-]+)/); if (m) r.numeroCuenta = m[1];
+    });
+    var hs = filaCon(a, /SALDO INICIAL/);
+    if (hs >= 0) { r.saldoInicial = monto(a[hs + 1][col(a[hs], /SALDO INICIAL/)]); r.saldoFinal = monto(a[hs + 1][col(a[hs], /SALDO FINAL/)]); }
+    var h = filaCon(a, /^MONTO\|DESCRIPCION/);
+    if (h < 0) throw new Error('Santander: no encontré el encabezado «MONTO / DESCRIPCIÓN MOVIMIENTO».');
+    var cM = col(a[h], /^MONTO$/), cD = col(a[h], /DESCRIPCION/), cF = col(a[h], /^FECHA$/), cN = col(a[h], /DOCUMENTO/), cCA = col(a[h], /CARGO\/ABONO/);
+    for (var i = h + 1; i < a.length; i++) {
+      var f = a[i];
+      if (/RESUMEN COMISIONES|SALDOS DIARIOS/.test(sinAcento(f[0]))) break;   // repite las comisiones: no se cuentan dos veces
+      var fe = fechaISO(f[cF]);
+      if (!fe || !/^[CA]$/i.test(txt(f[cCA]))) continue;   // los saldos diarios del final no tienen C/A
+      var v = Math.abs(monto(f[cM])) * (/^A$/i.test(txt(f[cCA])) ? 1 : -1);
+      r.movimientos.push({ fecha: fe, descripcion: txt(f[cD]), documento: txt(f[cN]), monto: v, rut: rutDe(f[cD]) });
+    }
+    return r;
+  }
+
+  function bci_(a) {
+    var r = { banco: 'BCI', movimientos: [], desdeExclusivo: true };
+    var hp = filaCon(a, /SALDO ANTERIOR/);
+    if (hp >= 0) {
+      var p = txt(a[hp + 1][col(a[hp], /^PERIODO$/)]).match(/(\d{2}-\d{2}-\d{4}).*?(\d{2}-\d{2}-\d{4})/);
+      if (p) { r.desde = fechaISO(p[1]); r.hasta = fechaISO(p[2]); }
+      r.saldoInicial = monto(a[hp + 1][col(a[hp], /SALDO ANTERIOR/)]);
+      r.saldoFinal = monto(a[hp + 1][col(a[hp], /SALDO CONTABLE FINAL/)]);
+    }
+    var hc = filaCon(a, /N. DE CUENTA/); if (hc >= 0) r.numeroCuenta = txt(a[hc].filter(function (x) { return /^\d{6,}$/.test(txt(x)); })[0]);
+    var h = filaCon(a, /DEPOSITOS Y ABONO/);
+    if (h < 0) throw new Error('BCI: no encontré el encabezado de movimientos.');
+    var cF = col(a[h], /^FECHA$/), cD = col(a[h], /DESCRIPCION/), cN = col(a[h], /DOCUMENTO/), cC = col(a[h], /CARGOS/), cA = col(a[h], /ABONO/), cS = col(a[h], /SALDO/);
+    for (var i = h + 1; i < a.length; i++) {
+      var f = a[i], fe = fechaISO(f[cF]); if (!fe) continue;
+      var v = monto(f[cA]) - monto(f[cC]); if (!v) continue;
+      r.movimientos.push({ fecha: fe, descripcion: txt(f[cD]), documento: txt(f[cN]), monto: v, saldo: monto(f[cS]), rut: rutDe(f[cD]) });
+    }
+    return r;
+  }
+
+  function itau_(a) {
+    var r = { banco: 'ITAU', movimientos: [] };
+    a.forEach(function (f) {
+      var t = f.map(txt).join(' ');
+      var m = t.match(/(\d{2}\/\d{2}\/\d{4})\s*-\s*(\d{2}\/\d{2}\/\d{4})/); if (m && !r.desde) { r.desde = fechaISO(m[1]); r.hasta = fechaISO(m[2]); }
+      m = t.match(/Cuenta Corriente\s+(\d+)/); if (m) r.numeroCuenta = m[1];
+    });
+    var hs = filaCon(a, /SALDO ANTERIOR CUENTA CORRIENTE/);
+    if (hs >= 0) r.saldoInicial = monto(a[hs + 1][col(a[hs], /SALDO ANTERIOR/)]);
+    var h = filaCon(a, /^FECHA\|NUMERO DE/);
+    if (h < 0) throw new Error('Itaú: no encontré el encabezado de movimientos.');
+    var cF = 0, cN = col(a[h], /NUMERO/), cD = col(a[h], /DESCRIPCION/), cA = col(a[h], /DEPOSITOS/), cC = col(a[h], /GIROS/), cS = col(a[h], /SALDO/);
+    var aFin = r.hasta ? +r.hasta.slice(0, 4) : new Date().getFullYear(), mFin = r.hasta ? +r.hasta.slice(5, 7) : 12;
+    var ultimoSaldo = null;
+    for (var i = h + 1; i < a.length; i++) {
+      var f = a[i], m = txt(f[cF]).match(/^(\d{1,2})\/(\d{1,2})$/); if (!m) continue;
+      var anio = +m[2] > mFin ? aFin - 1 : aFin;          // cartola que cruza el año
+      var v = monto(f[cA]) - monto(f[cC]); if (!v) continue;
+      ultimoSaldo = monto(f[cS]);
+      r.movimientos.push({ fecha: fechaISO(m[1] + '/' + m[2], anio), descripcion: txt(f[cD]), documento: txt(f[cN]).replace(/^0+$/, ''), monto: v, saldo: ultimoSaldo, rut: rutDe(f[cD]) });
+    }
+    var suma = r.movimientos.reduce(function (s, x) { return s + x.monto; }, 0);
+    r.saldoFinal = r.saldoInicial != null ? r.saldoInicial + suma : ultimoSaldo;
+    return r;
+  }
+
+  /* ---- Libro mayor de Defontana (exportación HTML .xls), solo las cuentas de banco ---- */
+  function leerLibroMayor(html, cuentasQueInteresan) {
+    var quiero = cuentasQueInteresan || Object.keys(CUENTAS_BANCO).map(function (k) { return CUENTAS_BANCO[k].cuenta; });
+    var cuentas = {}, actual = null;
+    var filas = html.split(/<tr[\s>]/i);
+    var limpia = function (s) { return s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim(); };
+    var periodo = html.match(/del\s+(\d{2}\/\d{2}\/\d{4})\s+al\s+(\d{2}\/\d{2}\/\d{4})/);
+    for (var i = 0; i < filas.length; i++) {
+      var f = filas[i];
+      if (/class="STO"/.test(f) && !/Total/.test(f)) {
+        var t = limpia(f), m = t.match(/^([\d\.]+)\s+(.*)$/);
+        if (m) {
+          var cod = m[1].replace(/\./g, '');
+          actual = quiero.indexOf(cod) >= 0 ? (cuentas[cod] = { cuenta: cod, nombre: m[2], saldoAnterior: 0, lineas: [] }) : null;
+        }
+        continue;
+      }
+      if (!actual) continue;
+      var celdas = f.split(/<\/td>/i).map(limpia);
+      if (/Saldo Anterior/.test(f)) { var nums = celdas.filter(function (c) { return /^-?[\d,\.]+$/.test(c); }); if (nums.length >= 2) actual.saldoAnterior = monto(nums[0]) - monto(nums[1]); continue; }
+      var fe = fechaISO(celdas[0]); if (!fe) continue;
+      actual.lineas.push({
+        fecha: fe, numero: celdas[1], tipo: celdas[2], descripcion: celdas[3],
+        monto: monto(celdas[4]) - monto(celdas[5]), ficha: celdas[8] || '', documento: celdas[9] || ''
+      });
+    }
+    return { desde: periodo ? fechaISO(periodo[1]) : '', hasta: periodo ? fechaISO(periodo[2]) : '', cuentas: cuentas };
+  }
+
+  /* ---- Conciliación ---- */
+  function dias(a, b) { return Math.abs((Date.parse(a) - Date.parse(b)) / 86400000); }
+  function conciliar(cartola, libroCuenta, opciones) {
+    var tol = (opciones && opciones.dias) || 7;
+    var desde = cartola.desde, hasta = cartola.hasta;
+    if (desde && cartola.desdeExclusivo) { var d0 = new Date(Date.parse(desde) + 86400000); desde = d0.toISOString().slice(0, 10); }
+    var banco = cartola.movimientos.map(function (m, i) { return Object.assign({ id: 'B' + i, par: '' }, m); })
+      .filter(function (m) { return (!desde || m.fecha >= desde) && (!hasta || m.fecha <= hasta); });
+    var todas = libroCuenta.lineas.map(function (l, i) { return Object.assign({ id: 'L' + i, par: '' }, l); });
+    var libro = todas.filter(function (l) { return !/APERTURA/i.test(l.tipo) && (!desde || l.fecha >= desde) && (!hasta || l.fecha <= hasta); });
+    var saldoLibro = libroCuenta.saldoAnterior + todas.filter(function (l) { return !hasta || l.fecha <= hasta; }).reduce(function (s, l) { return s + l.monto; }, 0);
+
+    // 1) uno a uno: mismo monto, fecha más cercana dentro de la tolerancia
+    var pares = [];
+    libro.forEach(function (l) {
+      var mejor = null;
+      banco.forEach(function (b) { if (!b.par && b.monto === l.monto && dias(b.fecha, l.fecha) <= tol && (!mejor || dias(b.fecha, l.fecha) < dias(mejor.fecha, l.fecha))) mejor = b; });
+      if (mejor) { mejor.par = l.id; l.par = mejor.id; pares.push({ tipo: '1 a 1', banco: [mejor], libro: [l] }); }
+    });
+    // 2) varios del banco (mismo día y misma glosa) = una línea del libro (ej. remuneraciones)
+    var grupos = agrupar_(banco.filter(function (b) { return !b.par; }), function (b) { return b.fecha + '|' + b.descripcion; });
+    libro.filter(function (l) { return !l.par; }).forEach(function (l) {
+      var g = grupos.filter(function (g) { return !g.usado && g.total === l.monto && dias(g.fecha, l.fecha) <= tol; })[0];
+      if (g) { g.usado = true; g.items.forEach(function (b) { b.par = l.id; }); l.par = 'grupo'; pares.push({ tipo: 'varios banco = 1 libro', banco: g.items, libro: [l] }); }
+    });
+    // 3) varias líneas del libro (mismo comprobante) = un movimiento del banco
+    var gl = agrupar_(libro.filter(function (l) { return !l.par; }), function (l) { return l.numero + '|' + l.tipo; });
+    banco.filter(function (b) { return !b.par; }).forEach(function (b) {
+      var g = gl.filter(function (g) { return !g.usado && g.total === b.monto && dias(g.fecha, b.fecha) <= tol; })[0];
+      if (g) { g.usado = true; g.items.forEach(function (l) { l.par = b.id; }); b.par = 'grupo'; pares.push({ tipo: '1 banco = varios libro', banco: [b], libro: g.items }); }
+    });
+
+    // 4) una línea del libro = varias familias de glosas del banco (ej. «comisiones boletas de garantía del mes»)
+    libro.filter(function (l) { return !l.par; }).forEach(function (l) {
+      var libres = banco.filter(function (b) { return !b.par && signo_(b.monto) === signo_(l.monto) && b.fecha <= sumarDias_(l.fecha, tol); });
+      var fam = agruparTodo_(libres, function (b) { return familia_(b.descripcion); });
+      if (fam.length > 14) return;
+      for (var mask = 1; mask < (1 << fam.length); mask++) {
+        var t = 0; for (var k = 0; k < fam.length; k++) if (mask & (1 << k)) t += fam[k].total;
+        if (t !== l.monto) continue;
+        var items = []; for (k = 0; k < fam.length; k++) if (mask & (1 << k)) items = items.concat(fam[k].items);
+        items.forEach(function (b) { b.par = l.id; }); l.par = 'familias';
+        pares.push({ tipo: 'suma de glosas (revisar)', banco: items, libro: [l] }); break;
+      }
+    });
+    // 5) una línea del libro = suma de movimientos sueltos del banco (búsqueda exacta, ±3 días, máx. 16 candidatos). Es propuesta: revisar.
+    libro.filter(function (l) { return !l.par; }).forEach(function (l) {
+      var cand = banco.filter(function (b) { return !b.par && signo_(b.monto) === signo_(l.monto) && Math.abs(b.monto) <= Math.abs(l.monto) && dias(b.fecha, l.fecha) <= 3; })
+        .sort(function (x, y) { return dias(x.fecha, l.fecha) - dias(y.fecha, l.fecha); }).slice(0, 16);
+      var sub = sumaExacta_(cand, l.monto);
+      if (sub && sub.length > 1) { sub.forEach(function (b) { b.par = l.id; }); l.par = 'suma'; pares.push({ tipo: 'suma de varios (revisar)', banco: sub, libro: [l] }); }
+    });
+
+    var soloBanco = banco.filter(function (b) { return !b.par; });
+    var soloLibro = libro.filter(function (l) { return !l.par; });
+    var sb = soloBanco.reduce(function (s, x) { return s + x.monto; }, 0);
+    var sl = soloLibro.reduce(function (s, x) { return s + x.monto; }, 0);
+    var saldoBanco = cartola.saldoFinal;
+    return {
+      banco: cartola.banco, cuenta: libroCuenta.cuenta, desde: desde, hasta: hasta,
+      saldoBanco: saldoBanco, saldoLibro: saldoLibro, diferencia: saldoBanco - saldoLibro,
+      conciliados: pares, soloBanco: soloBanco, soloLibro: soloLibro,
+      sumaSoloBanco: sb, sumaSoloLibro: sl,
+      // saldo libro + lo que está solo en el banco − lo que está solo en el libro debe dar el saldo del banco
+      sinExplicar: saldoBanco - (saldoLibro + sb - sl),
+      movimientosBanco: banco.length, lineasLibro: libro.length
+    };
+  }
+  function signo_(x) { return x < 0 ? -1 : 1; }
+  function sumarDias_(f, n) { return new Date(Date.parse(f) + n * 86400000).toISOString().slice(0, 10); }
+  function familia_(d) { return sinAcento(d).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).join(' '); }
+  function agruparTodo_(lista, clave) {
+    var m = {};
+    lista.forEach(function (x) { var k = clave(x); (m[k] = m[k] || { total: 0, items: [] }); m[k].total += x.monto; m[k].items.push(x); });
+    return Object.keys(m).map(function (k) { return m[k]; });
+  }
+  // subconjunto cuya suma es exacta (mitad y mitad), para hasta 24 elementos
+  function sumaExacta_(items, objetivo) {
+    var n = items.length; if (!n) return null;
+    var h = n >> 1, A = items.slice(0, h), B = items.slice(h), mapa = new Map();
+    for (var m = 0; m < (1 << A.length); m++) { var s = 0; for (var i = 0; i < A.length; i++) if (m & (1 << i)) s += A[i].monto; if (!mapa.has(s)) mapa.set(s, m); }
+    for (m = 0; m < (1 << B.length); m++) {
+      var t = 0; for (i = 0; i < B.length; i++) if (m & (1 << i)) t += B[i].monto;
+      if (mapa.has(objetivo - t)) {
+        var ma = mapa.get(objetivo - t), r = [];
+        for (i = 0; i < A.length; i++) if (ma & (1 << i)) r.push(A[i]);
+        for (i = 0; i < B.length; i++) if (m & (1 << i)) r.push(B[i]);
+        if (r.length) return r;
+      }
+    }
+    return null;
+  }
+  function agrupar_(lista, clave) {
+    var m = {};
+    lista.forEach(function (x) { var k = clave(x); (m[k] = m[k] || { fecha: x.fecha, total: 0, items: [] }); m[k].total += x.monto; m[k].items.push(x); });
+    return Object.keys(m).map(function (k) { return m[k]; }).filter(function (g) { return g.items.length > 1; });
+  }
+
+  return { CUENTAS_BANCO: CUENTAS_BANCO, leerCartola: leerCartola, leerLibroMayor: leerLibroMayor, conciliar: conciliar, monto: monto, fechaISO: fechaISO };
+})();
+
+/* ---------------- Conciliación bancaria (30-11-2026) ----------------
+   Los archivos se leen aquí, en el navegador: no se suben al servidor. Solo se guarda el resultado. */
+let concArch = { cartolas: [], libro: null }, concRes = [], concNotas = {}, concEstados = ['Pendiente'], concClaves = [];
+const fDMA = iso => iso ? iso.slice(8, 10) + '-' + iso.slice(5, 7) + '-' + iso.slice(0, 4) : '';
+const NOMBRE_BANCO = { SANTANDER: 'Santander', BCI: 'BCI', ITAU: 'Itaú' };
+async function iniciarConciliacion() {
+  const r = await callAdmin('listarConciliaciones', {});
+  if (!r.ok) { document.getElementById('concHist').innerHTML = '<span style="color:#B91C1C">' + escA(r.error) + '</span>'; return; }
+  concEstados = r.estados; r.pendientes.forEach(p => concNotas[p.clave] = p);
+  document.getElementById('concHist').innerHTML = !r.historial.length ? '<p style="font-size:12px;color:#6B7280">Todavía no hay conciliaciones guardadas.</p>' :
+    '<table><thead><tr><th>Banco</th><th>Período</th><th style="text-align:right">Saldo banco</th><th style="text-align:right">Saldo Defontana</th><th style="text-align:right">Diferencia</th><th style="text-align:right">Sin explicar</th><th>Guardado</th></tr></thead><tbody>' +
+    r.historial.slice().reverse().map(h => '<tr><td>' + escA(NOMBRE_BANCO[h.banco] || h.banco) + '</td><td>' + fDMA(h.desde) + ' al ' + fDMA(h.hasta) + '</td><td style="text-align:right">' + fmt$(h.saldoBanco) + '</td><td style="text-align:right">' + fmt$(h.saldoLibro) + '</td><td style="text-align:right">' + fmt$(h.diferencia) + '</td><td style="text-align:right;color:' + (h.sinExplicar ? '#B91C1C' : '#15803D') + '">' + fmt$(h.sinExplicar) + '</td><td style="font-size:11px">' + escA(h.fecha + ' · ' + h.guardadoPor) + '</td></tr>').join('') + '</tbody></table>';
+}
+async function concLeerArchivos(input) {
+  const lista = document.getElementById('concArchivos'); lista.innerHTML = 'Leyendo…';
+  const out = [];
+  for (const f of input.files) {
+    try {
+      const buf = await f.arrayBuffer();
+      const inicio = new TextDecoder('windows-1252').decode(buf.slice(0, 400));
+      if (/<html/i.test(inicio) && /Libro Mayor/i.test(new TextDecoder('windows-1252').decode(buf.slice(0, 3000)))) {
+        const lm = CONC.leerLibroMayor(new TextDecoder('windows-1252').decode(buf));
+        const n = Object.keys(lm.cuentas).length;
+        if (!n) throw new Error('el libro mayor no trae las cuentas de banco (1110102002, 1110102004, 1110102005).');
+        concArch.libro = lm; out.push('✅ <b>Libro mayor Defontana</b> ' + fDMA(lm.desde) + ' al ' + fDMA(lm.hasta) + ' · ' + Object.values(lm.cuentas).map(c => c.nombre + ' (' + c.lineas.length + ' líneas)').join(', '));
+      } else {
+        const wb = XLSX.read(buf, { type: 'array' });
+        const a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+        const c = CONC.leerCartola(a);
+        concArch.cartolas = concArch.cartolas.filter(x => !(x.banco === c.banco && x.hasta === c.hasta)).concat([c]);
+        const suma = c.movimientos.reduce((s, m) => s + m.monto, 0);
+        const cuadra = c.saldoInicial == null || c.saldoInicial + suma === c.saldoFinal;
+        out.push((cuadra ? '✅' : '⚠️') + ' <b>Cartola ' + NOMBRE_BANCO[c.banco] + '</b> ' + fDMA(c.desde) + ' al ' + fDMA(c.hasta) + ' · ' + c.movimientos.length + ' movimientos · saldo final ' + fmt$(c.saldoFinal) + (cuadra ? '' : ' · <span style="color:#B91C1C">saldo inicial + movimientos no da el saldo final: revisa que sea la cartola completa</span>'));
+      }
+    } catch (e) { out.push('❌ ' + escA(f.name) + ': ' + escA(e.message)); }
+  }
+  input.value = '';
+  lista.innerHTML = out.join('<br>') + '<br><span style="font-size:12px;color:#6B7280">En memoria: ' + concArch.cartolas.length + ' cartola(s)' + (concArch.libro ? ' y el libro mayor.' : ', falta el libro mayor.') + '</span>';
+}
+function concLimpiar() { concArch = { cartolas: [], libro: null }; concRes = []; document.getElementById('concArchivos').innerHTML = ''; document.getElementById('concSalida').innerHTML = ''; }
+function conciliarUI() {
+  if (!concArch.cartolas.length) { toast('Agrega al menos una cartola.'); return; }
+  if (!concArch.libro) { toast('Agrega el libro mayor de Defontana del mismo período.'); return; }
+  concRes = [];
+  const avisos = [];
+  concArch.cartolas.forEach(c => {
+    const cta = concArch.libro.cuentas[CONC.CUENTAS_BANCO[c.banco].cuenta];
+    if (!cta) { avisos.push('El libro mayor no trae la cuenta de ' + NOMBRE_BANCO[c.banco] + '.'); return; }
+    if (concArch.libro.desde > c.desde || concArch.libro.hasta < c.hasta) avisos.push('El libro mayor (' + fDMA(concArch.libro.desde) + ' al ' + fDMA(concArch.libro.hasta) + ') no cubre todo el período de la cartola de ' + NOMBRE_BANCO[c.banco] + '. Si no parte el 1 de enero, el «saldo anterior» del libro debe venir en el archivo.');
+    concRes.push(CONC.conciliar(c, cta));
+  });
+  dibujarConciliacion(avisos);
+}
+function concPendientes(r) {
+  return r.soloBanco.map(m => ({ lado: 'Banco', fecha: m.fecha, descripcion: m.descripcion, documento: m.documento, monto: m.monto, rut: m.rut || '' }))
+    .concat(r.soloLibro.map(l => ({ lado: 'Defontana', fecha: l.fecha, descripcion: l.descripcion, documento: l.documento, comprobante: l.tipo + ' ' + l.numero, monto: l.monto })));
+}
+function dibujarConciliacion(avisos) {
+  const tdR = v => '<td style="text-align:right;white-space:nowrap">' + fmt$(v) + '</td>';
+  concClaves = [];
+  let html = (avisos && avisos.length) ? '<div class="card" style="border-left:4px solid #B45309">' + avisos.map(escA).join('<br>') + '</div>' : '';
+  concRes.forEach((r, n) => {
+    const revisar = r.conciliados.filter(p => /revisar/.test(p.tipo));
+    const kp = [['Saldo según banco', fmt$(r.saldoBanco)], ['Saldo según Defontana', fmt$(r.saldoLibro)], ['Diferencia', fmt$(r.diferencia), r.diferencia !== 0],
+      ['Explicado por pendientes', fmt$(r.sumaSoloBanco - r.sumaSoloLibro)], ['Sin explicar', fmt$(r.sinExplicar), r.sinExplicar !== 0]];
+    html += '<div class="card"><h3 style="margin:0 0 4px;color:#003B49">' + NOMBRE_BANCO[r.banco] + ' · cuenta ' + r.cuenta + ' · ' + fDMA(r.desde) + ' al ' + fDMA(r.hasta) + '</h3>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0">' + kp.map(k => '<div style="border-left:4px solid ' + (k[2] ? '#B91C1C' : '#003B49') + ';padding:4px 8px;background:#F9FAFB"><div style="font-size:11px;color:#6B7280">' + k[0] + '</div><div style="font-size:17px;font-weight:700">' + k[1] + '</div></div>').join('') + '</div>' +
+      '<p style="font-size:12px;margin:4px 0">' + r.conciliados.length + ' pareos (' + r.movimientosBanco + ' movimientos del banco, ' + r.lineasLibro + ' líneas de Defontana). ' +
+      (r.sinExplicar ? '<b style="color:#B91C1C">Quedan ' + fmt$(r.sinExplicar) + ' sin explicar:</b> en general es una diferencia que viene de un mes anterior (revisar la conciliación previa) o un movimiento con monto distinto en el banco y en Defontana.' : '<b style="color:#15803D">La diferencia queda explicada por los pendientes de abajo.</b>') + '</p>' +
+      tablaPend('En el banco y no en Defontana (falta contabilizar)', r, r.soloBanco.map(m => ({ lado: 'Banco', fecha: m.fecha, descripcion: m.descripcion, documento: m.documento, monto: m.monto })), tdR) +
+      tablaPend('En Defontana y no en el banco (otro mes, cheque no cobrado o error)', r, r.soloLibro.map(l => ({ lado: 'Defontana', fecha: l.fecha, descripcion: l.descripcion, documento: l.documento, comprobante: l.tipo + ' ' + l.numero, monto: l.monto })), tdR) +
+      (revisar.length ? '<details open style="margin-top:8px"><summary style="cursor:pointer;color:#B45309;font-weight:600">Pareos por suma: confirmar (' + revisar.length + ')</summary><p style="font-size:12px;color:#6B7280;margin:4px 0">Una línea de Defontana coincide con la suma de varios movimientos del banco. Lo normal: comisiones del mes o consumos básicos. Si no corresponde, anótalo.</p>' +
+        revisar.map(p => '<div style="font-size:12px;margin:6px 0;padding:6px;background:#FFFBEB;border-radius:6px"><b>' + escA(p.libro.map(l => l.tipo + ' ' + l.numero + ' · ' + l.descripcion).join(' + ')) + ' ' + fmt$(p.libro.reduce((s, l) => s + l.monto, 0)) + '</b> = ' + p.banco.map(b => escA(fDMA(b.fecha) + ' ' + b.descripcion) + ' ' + fmt$(b.monto)).join(' · ') + '</div>').join('') + '</details>' : '') +
+      '<details style="margin-top:6px"><summary style="cursor:pointer;color:#CF4520">Ver los ' + r.conciliados.length + ' pareos</summary><table><thead><tr><th>Tipo</th><th>Banco</th><th>Defontana</th><th style="text-align:right">Monto</th></tr></thead><tbody>' +
+        r.conciliados.map(p => '<tr><td style="font-size:11px">' + p.tipo + '</td><td style="font-size:11px">' + p.banco.map(b => fDMA(b.fecha) + ' ' + escA(b.descripcion)).join('<br>') + '</td><td style="font-size:11px">' + p.libro.map(l => fDMA(l.fecha) + ' ' + escA(l.tipo + ' ' + l.numero + ' ' + l.descripcion)).join('<br>') + '</td>' + tdR(p.libro.reduce((s, l) => s + l.monto, 0)) + '</tr>').join('') + '</tbody></table></details></div>';
+  });
+  document.getElementById('concSalida').innerHTML = html;
+}
+function tablaPend(titulo, r, filas, tdR) {
+  if (!filas.length) return '<p style="font-size:12px;margin:8px 0 0"><b>' + titulo + ':</b> nada.</p>';
+  return '<p style="margin:10px 0 4px;font-weight:700;color:#003B49">' + titulo + ' · ' + filas.length + ' · ' + fmt$(filas.reduce((s, x) => s + x.monto, 0)) + '</p><table><thead><tr><th>Fecha</th><th>Descripción</th><th>Doc.</th><th style="text-align:right">Monto</th><th>Estado</th><th>Nota de Claudia</th></tr></thead><tbody>' +
+    filas.map(x => {
+      const clave = [r.banco, r.hasta, x.lado, x.fecha, x.monto, String(x.descripcion || '').slice(0, 40), x.documento || x.comprobante || ''].join('|');
+      const g = concNotas[clave] || {}, ix = concClaves.push(clave) - 1;
+      return '<tr><td style="white-space:nowrap">' + fDMA(x.fecha) + '</td><td>' + escA(x.descripcion) + '</td><td style="font-size:11px">' + escA(x.comprobante || x.documento || '') + '</td>' + tdR(x.monto) +
+        '<td><select style="width:auto;font-size:12px" onchange="concNota(' + ix + ',null,this.value)">' + concEstados.map(e => '<option' + (e === (g.estado || 'Pendiente') ? ' selected' : '') + '>' + e + '</option>').join('') + '</select></td>' +
+        '<td><input style="font-size:12px;min-width:160px" value="' + escA(g.nota || '') + '" placeholder="ej. se contabiliza en nov." onchange="concNota(' + ix + ',this.value,null)"></td></tr>';
+    }).join('') + '</tbody></table>';
+}
+async function concNota(ix, nota, estado) {
+  const clave = concClaves[ix];
+  const r = await callAdmin('notaConciliacion', { clave, nota: nota === null ? undefined : nota, estado: estado || undefined });
+  if (!r.ok) { toast(r.error); return; }
+  concNotas[clave] = Object.assign(concNotas[clave] || {}, nota !== null ? { nota } : {}, estado ? { estado } : {}); toast('Anotado.');
+}
+async function guardarConciliacionUI(btn) {
+  if (!concRes.length) { toast('Primero concilia.'); return; }
+  btn.disabled = true; btn.textContent = 'Guardando…';
+  try {
+    const bancos = concRes.map(r => ({ banco: r.banco, cuenta: r.cuenta, desde: r.desde, hasta: r.hasta, saldoBanco: r.saldoBanco, saldoLibro: r.saldoLibro, diferencia: r.diferencia,
+      sumaSoloBanco: r.sumaSoloBanco, sumaSoloLibro: r.sumaSoloLibro, sinExplicar: r.sinExplicar, conciliados: r.conciliados.length, porRevisar: r.conciliados.filter(p => /revisar/.test(p.tipo)).length, pendientes: concPendientes(r) }));
+    const r = await callAdmin('guardarConciliacion', { bancos });
+    if (!r.ok) { toast(r.error); return; }
+    toast('Conciliación guardada (' + r.pendientes + ' pendientes). Ya puedes anotar estado y nota.');
+    await iniciarConciliacion(); dibujarConciliacion();
+  } finally { btn.disabled = false; btn.textContent = 'Guardar en el sistema'; }
+}
+function descargarConciliacionExcel() {
+  if (!concRes.length) { toast('Primero concilia.'); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Banco', 'Cuenta', 'Desde', 'Hasta', 'Saldo banco', 'Saldo Defontana', 'Diferencia', 'Solo en banco', 'Solo en Defontana', 'Sin explicar', 'Pareos']]
+    .concat(concRes.map(r => [NOMBRE_BANCO[r.banco], r.cuenta, fDMA(r.desde), fDMA(r.hasta), r.saldoBanco, r.saldoLibro, r.diferencia, r.sumaSoloBanco, r.sumaSoloLibro, r.sinExplicar, r.conciliados.length]))), 'Resumen');
+  const pend = [['Banco', 'Dónde está', 'Fecha', 'Descripción', 'Documento / comprobante', 'Monto', 'Estado', 'Nota']];
+  concRes.forEach(r => concPendientes(r).forEach(x => { const g = concNotas[[r.banco, r.hasta, x.lado, x.fecha, x.monto, String(x.descripcion || '').slice(0, 40), x.documento || x.comprobante || ''].join('|')] || {}; pend.push([NOMBRE_BANCO[r.banco], x.lado === 'Banco' ? 'Solo en el banco' : 'Solo en Defontana', fDMA(x.fecha), x.descripcion, x.comprobante || x.documento || '', x.monto, g.estado || 'Pendiente', g.nota || '']); }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pend), 'Pendientes');
+  const par = [['Banco', 'Tipo de pareo', 'Fecha banco', 'Glosa banco', 'Monto banco', 'Comprobante Defontana', 'Glosa Defontana']];
+  concRes.forEach(r => r.conciliados.forEach(p => p.banco.forEach(b => par.push([NOMBRE_BANCO[r.banco], p.tipo, fDMA(b.fecha), b.descripcion, b.monto, p.libro.map(l => l.tipo + ' ' + l.numero).join(' + '), p.libro.map(l => l.descripcion).join(' + ')]))));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(par), 'Pareos');
+  XLSX.writeFile(wb, 'Conciliacion_bancaria_' + (concRes[0].hasta || '') + '.xlsx');
+}
+document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => { if (btn.dataset.view === 'admconc') iniciarConciliacion(); }));
 
 /* ---------------- Rendimiento de ingenieros (26-11-2026) ----------------
    Fuente: «Centros de Costos» del flujo (solo lectura), mismos criterios que «analisis detallado».
