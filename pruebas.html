@@ -130,7 +130,7 @@
       <button class="tab" data-view="admcreditos" data-modulo="Administración">Créditos y tarjetas</button>
       <button class="tab" data-view="admoc" data-modulo="Administración">Reporte de OC</button>
       <button class="tab" data-view="admconc" data-modulo="Administración">Conciliación bancaria</button>
-      <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="pre">Pre-balance</button>
+      <button class="tab" data-view="admpre" data-modulo="Administración">Pre-balance</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="cierre">Cierre mensual</button>
       <button class="tab" data-view="admaccesos" data-modulo="Administración">Accesos</button>
     </div>
@@ -588,6 +588,24 @@
         <div id="roArchivos" style="font-size:13px;margin-top:8px"></div>
       </div>
       <div id="roSalida"></div>
+    </section>
+
+    <section id="view-admpre" class="view hidden">
+      <div class="card">
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Agrupa el <b>Balance General</b> de Defontana en las notas del contador y calcula el resultado. Si agregas el balance del año anterior lo compara, y si agregas <b>CORRECCIONES_COSTO_OBRA_2026.xlsx</b> muestra cómo cambia el resultado con lo que Claudia ya decidió. Los archivos se leen en este computador y no se suben. <b>No es un balance oficial.</b></p>
+        <ol style="font-size:12px;margin:0 0 8px;padding-left:18px">
+          <li>Defontana → Contabilidad → Informes → <b>Balance General</b> → período → Exportar (y, si quieres comparar, el del año anterior).</li>
+          <li><b>MAPA_CUENTAS_BALANCE.xlsx</b> (E. CONTABILIDAD / BALANCES SISTEMA).</li>
+          <li>Opcional: <b>CORRECCIONES_COSTO_OBRA_2026.xlsx</b> (E. CONTABILIDAD / PARA CLAUDIA).</li>
+        </ol>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="secondary" style="width:auto;margin:0;padding:8px 12px;cursor:pointer;border:2px solid #CF4520;border-radius:6px;color:#CF4520;font-weight:600">📎 Elegir archivos<input type="file" multiple accept=".xls,.xlsx" style="display:none" onchange="preArchivos(this)"></label>
+          <button class="primary" style="width:auto;margin:0" onclick="generarPrebalance()">Generar pre-balance</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="descargarPrebalanceExcel()">Descargar Excel</button>
+        </div>
+        <div id="preArchivos" style="font-size:13px;margin-top:8px"></div>
+      </div>
+      <div id="preSalida"></div>
     </section>
 
     <section id="view-admpend" class="view hidden">
@@ -2971,6 +2989,176 @@ function descargarReporteOCExcel() {
   hoja('Diferencias', [cab.concat(['Diferencia'])].concat(r.diferencias.map(o => fila(o).concat([o.facturado - o.neto]))));
   hoja('OC abiertas', [cab].concat(r.abiertas.map(fila)));
   XLSX.writeFile(wb, 'Reporte_OC_' + r.hoy + '.xlsx');
+}
+
+/* ===== Pre-balance: Balance General de Defontana agrupado en las notas del contador ===== */
+var PREBAL = (function () {
+  var t = function (v) { return v == null ? '' : String(v).trim(); };
+  var N = function (s) { return t(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); };
+  function num(s) { s = t(s).replace(/&nbsp;/g, ''); if (!s) return 0; var neg = /^-|\(/.test(s); var d = s.replace(/[^0-9]/g, ''); return d ? (neg ? -1 : 1) * parseInt(d, 10) : 0; }
+  function fISO(s) { var m = t(s).match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+
+  // Exportación HTML del «Balance General» de Defontana (8 columnas)
+  function leerBalance(html) {
+    var per = html.match(/Periodo del\s+(\d{2}\/\d{2}\/\d{4})\s+al\s+(\d{2}\/\d{2}\/\d{4})/i);
+    var cuentas = [];
+    html.split(/<tr/i).forEach(function (f) {
+      var c = f.split(/<\/td>/i).map(function (x) { return x.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/^[^>]*>/, '').trim(); });
+      if (!/^\d(\.\d+)+$/.test(c[0])) return;
+      var v = c.slice(2, 10).map(num);
+      cuentas.push({ codigo: c[0].replace(/\./g, ''), nombre: c[1].replace(/\.+$/, ''), debe: v[0], haber: v[1], deudor: v[2], acreedor: v[3], activo: v[4], pasivo: v[5], perdida: v[6], ganancia: v[7] });
+    });
+    if (!cuentas.length) throw new Error('No encontré cuentas: debe ser la exportación del «Balance General» de Defontana.');
+    return { desde: per ? fISO(per[1]) : '', hasta: per ? fISO(per[2]) : '', cuentas: cuentas };
+  }
+  // MAPA_CUENTAS_BALANCE.xlsx: Código Defontana | Cuenta | Nota contador | Grupo NIIF | Revisar con Claudia
+  function leerMapa(a) {
+    var h = a[0].map(N), cC = h.findIndex(function (x) { return /CODIGO/.test(x); }), cN = h.findIndex(function (x) { return /^NOTA/.test(x); }), cG = h.findIndex(function (x) { return /GRUPO/.test(x); }), cR = h.findIndex(function (x) { return /REVISAR/.test(x); });
+    if (cC < 0 || cN < 0) throw new Error('No es MAPA_CUENTAS_BALANCE.xlsx (faltan las columnas «Código» y «Nota»).');
+    var m = {}; a.slice(1).forEach(function (r) { var k = t(r[cC]).replace(/\./g, ''); if (k) m[k] = { nota: t(r[cN]), grupo: t(r[cG]), revisar: cR >= 0 ? t(r[cR]) : '' }; });
+    return m;
+  }
+  // CORRECCIONES_COSTO_OBRA_2026.xlsx: ajustes 2026 decididos (y sin decidir) que aún no están en Defontana
+  function leerCorrecciones(hojas, anio) {
+    var r = { decidido: 0, sinDecidir: 0, lineasDecididas: 0, lineasSinDecidir: 0, yaCorregido: 0, detalle: [] };
+    var lin = hojas['Líneas a revisar (Claudia)'] || hojas[Object.keys(hojas).filter(function (k) { return /LINEAS A REVISAR/.test(N(k)); })[0]];
+    if (lin) {
+      var h = lin[0].map(N), iV = h.indexOf('VALOR DEFONTANA'), iP = h.indexOf('VALOR CORREGIDO'), iD = h.indexOf('DECISION'), iE = h.indexOf('EJERCICIO'), iC = h.indexOf('CORREGIDO EN DEFONTANA');
+      lin.slice(1).forEach(function (f) {
+        if (String(f[iE]).trim() !== String(anio)) return;
+        var dif = num(f[iV]) - num(f[iP]); if (!dif) return;
+        var dec = N(f[iD]);
+        if (t(f[iC])) { r.yaCorregido += dif; return; }
+        if (/CORREGIR|OTRO PRECIO/.test(dec)) { r.decidido += dif; r.lineasDecididas++; }
+        else if (!/MANTENER/.test(dec)) { r.sinDecidir += dif; r.lineasSinDecidir++; }
+      });
+    }
+    var dob = hojas['Doble conteo (Claudia)'] || hojas[Object.keys(hojas).filter(function (k) { return /DOBLE CONTEO/.test(N(k)); })[0]];
+    if (dob) {
+      var g = dob[0].map(N), iM = g.findIndex(function (x) { return /^MONTO PE/.test(x); }), iR = g.findIndex(function (x) { return /^RESULTADO/.test(x); }), iDe = g.indexOf('DECISION'), iCo = g.findIndex(function (x) { return /^CORREGIDO/.test(x); }), iF = g.indexOf('FECHA PE');
+      r.dobleDecidido = 0; r.dobleProbable = 0; r.dobleRevisar = 0;
+      dob.slice(1).forEach(function (f) {
+        var m = num(f[iM]); if (!m) return;
+        if (iF >= 0 && t(f[iF]) && !new RegExp(anio + '$').test(t(f[iF])) && !new RegExp('^' + anio).test(t(f[iF]))) return;
+        if (iCo >= 0 && t(f[iCo])) { r.yaCorregido += m; return; }
+        var d = N(f[iDe]), res = N(f[iR]);
+        if (/^AJUSTAR/.test(d)) r.dobleDecidido += m;
+        else if (/NO ES/.test(d)) return;
+        else if (/PROBABLE/.test(res)) r.dobleProbable += m;
+        else if (/REVISAR/.test(res)) r.dobleRevisar += m;
+      });
+    }
+    return r;
+  }
+
+  var ORDEN = ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', 'P', '14', '15', '16', '17', '18', '19'];
+  function bloque(nota, codigo) {
+    if (['11', '12', '13', 'P'].indexOf(nota) >= 0) return 'Pasivo y patrimonio';
+    if (['14', '19'].indexOf(nota) >= 0) return 'Ingresos';
+    if (['15', '16', '17', '18'].indexOf(nota) >= 0) return 'Gastos';
+    if (/^([3-9]|10)$/.test(nota)) return 'Activo';
+    return { '1': 'Activo', '2': 'Pasivo y patrimonio', '3': 'Ingresos', '4': 'Gastos' }[codigo.charAt(0)] || 'Gastos';
+  }
+  function valor(b, c) {
+    if (b === 'Activo') return c.deudor - c.acreedor;
+    if (b === 'Pasivo y patrimonio') return c.acreedor - c.deudor;
+    if (b === 'Ingresos') return c.ganancia - c.perdida || c.acreedor - c.deudor;
+    return c.perdida - c.ganancia || c.deudor - c.acreedor;
+  }
+  function agrupar(bal, mapa) {
+    var g = {}, sinMapa = [], porRevisar = [];
+    bal.cuentas.forEach(function (c) {
+      var m = mapa[c.codigo]; if (!m) sinMapa.push(c); else if (m.revisar) porRevisar.push({ cuenta: c, nota: m.revisar });
+      var nota = m ? String(m.nota) : '?', grupo = m ? m.grupo : 'SIN NOTA: agregar al mapa', b = bloque(nota, c.codigo), k = b + '|' + nota + '|' + grupo;
+      (g[k] = g[k] || { bloque: b, nota: nota, grupo: grupo, valor: 0, cuentas: [] }); g[k].valor += valor(b, c); g[k].cuentas.push({ codigo: c.codigo, nombre: c.nombre, valor: valor(b, c) });
+    });
+    var lista = Object.keys(g).map(function (k) { return g[k]; }).sort(function (a, b) { return (ORDEN.indexOf(a.nota) + 100 * (a.nota === '?')) - (ORDEN.indexOf(b.nota) + 100 * (b.nota === '?')); });
+    var tot = function (b) { return lista.filter(function (x) { return x.bloque === b; }).reduce(function (s, x) { return s + x.valor; }, 0); };
+    var debe = bal.cuentas.reduce(function (s, c) { return s + c.debe; }, 0), haber = bal.cuentas.reduce(function (s, c) { return s + c.haber; }, 0);
+    return { grupos: lista, activo: tot('Activo'), pasivo: tot('Pasivo y patrimonio'), ingresos: tot('Ingresos'), gastos: tot('Gastos'), resultado: tot('Ingresos') - tot('Gastos'),
+      cuadra: debe === haber, debe: debe, haber: haber, sinMapa: sinMapa, porRevisar: porRevisar };
+  }
+  return { leerBalance: leerBalance, leerMapa: leerMapa, leerCorrecciones: leerCorrecciones, agrupar: agrupar };
+})();
+
+/* ---------------- Pre-balance (30-11-2026) ----------------
+   Balance General de Defontana + MAPA_CUENTAS_BALANCE.xlsx (+ año anterior y CORRECCIONES, opcionales).
+   Todo se lee en el navegador; nada se sube. No es un balance oficial. */
+let preArch = { balances: [], mapa: null, corr: null };
+async function preArchivos(input) {
+  const out = [];
+  for (const f of input.files) {
+    try {
+      const buf = await f.arrayBuffer();
+      const ini = new TextDecoder('windows-1252').decode(buf.slice(0, 4000));
+      if (/Balance General/i.test(ini) || (/<table/i.test(ini) && /Periodo del/i.test(new TextDecoder('windows-1252').decode(buf.slice(0, 20000))))) {
+        const b = PREBAL.leerBalance(new TextDecoder('windows-1252').decode(buf));
+        preArch.balances = preArch.balances.filter(x => x.hasta !== b.hasta).concat([b]).sort((x, y) => y.hasta.localeCompare(x.hasta));
+        out.push('✅ <b>Balance General</b> ' + fDMA(b.desde) + ' al ' + fDMA(b.hasta) + ' · ' + b.cuentas.length + ' cuentas');
+        continue;
+      }
+      const wb = XLSX.read(buf, { type: 'array' });
+      if (wb.SheetNames.some(n => /doble conteo|neas a revisar/i.test(n))) {
+        const hojas = {}; wb.SheetNames.forEach(n => hojas[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }));
+        preArch.corr = hojas; out.push('✅ <b>Correcciones de costo de obra</b> (' + escA(f.name) + ')'); continue;
+      }
+      preArch.mapa = PREBAL.leerMapa(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }));
+      out.push('✅ <b>Mapa de cuentas</b>: ' + Object.keys(preArch.mapa).length + ' cuentas');
+    } catch (e) { out.push('❌ ' + escA(f.name) + ': ' + escA(e.message)); }
+  }
+  input.value = '';
+  document.getElementById('preArchivos').innerHTML = out.join('<br>') + '<br><span style="font-size:12px;color:#6B7280">En memoria: ' + preArch.balances.length + ' balance(s)' + (preArch.mapa ? ', mapa' : ', <b>falta el mapa</b>') + (preArch.corr ? ', correcciones.' : '.') + '</span>';
+}
+let preRes = null;
+function generarPrebalance() {
+  if (!preArch.balances.length) { toast('Agrega el Balance General de Defontana.'); return; }
+  if (!preArch.mapa) { toast('Agrega MAPA_CUENTAS_BALANCE.xlsx (carpeta BALANCES SISTEMA).'); return; }
+  const act = preArch.balances[0], ant = preArch.balances[1] || null;
+  const r = { act, ant, a: PREBAL.agrupar(act, preArch.mapa), b: ant ? PREBAL.agrupar(ant, preArch.mapa) : null };
+  r.corr = preArch.corr ? PREBAL.leerCorrecciones(preArch.corr, act.hasta.slice(0, 4)) : null;
+  preRes = r; dibujarPrebalance();
+}
+function dibujarPrebalance() {
+  const r = preRes, a = r.a, b = r.b, tdR = v => '<td style="text-align:right;white-space:nowrap">' + (v == null ? '' : fmt$(v)) + '</td>';
+  const ant = k => { if (!b) return null; const g = b.grupos.find(x => x.bloque + x.nota + x.grupo === k); return g ? g.valor : 0; };
+  let html = '';
+  if (!a.cuadra) html += '<div class="card" style="border-left:4px solid #B91C1C">El balance no cuadra: Debe ' + fmt$(a.debe) + ' vs. Haber ' + fmt$(a.haber) + '. Revisa la exportación.</div>';
+  const kp = [['Resultado del período (sin ajustes)', a.resultado, 'Defontana tal cual'], ['Activo', a.activo], ['Pasivo y patrimonio', a.pasivo]];
+  if (r.corr) {
+    const c = r.corr, d1 = a.resultado + c.decidido + (c.dobleDecidido || 0), d2 = d1 + c.sinDecidir + (c.dobleProbable || 0) + (c.dobleRevisar || 0);
+    kp.splice(1, 0, ['Con los ajustes ya decididos', d1, c.lineasDecididas + ' líneas de precio · ' + fmt$(c.decidido) + (c.dobleDecidido ? ' + doble conteo ' + fmt$(c.dobleDecidido) : '')],
+      ['Si se aprueba todo lo pendiente', d2, 'sin decidir ' + fmt$(c.sinDecidir) + ' · doble conteo probable ' + fmt$(c.dobleProbable) + ' y por revisar ' + fmt$(c.dobleRevisar)]);
+  }
+  html += '<div class="card"><h3 style="margin:0 0 4px;color:#003B49">Pre-balance ' + fDMA(r.act.desde) + ' al ' + fDMA(r.act.hasta) + ' <span class="badge" style="background:#FEF3C7;color:#B45309">no oficial</span></h3>' +
+    '<p style="font-size:12px;color:#6B7280;margin:0 0 8px">Sin ajustes de cierre (depreciación del año, corrección monetaria, impuesto a la renta, provisiones). Agrupado en las notas del contador según MAPA_CUENTAS_BALANCE.' + (b ? ' Comparado con ' + fDMA(b.desde || r.ant.desde) + ' al ' + fDMA(r.ant.hasta) + '.' : '') + '</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">' + kp.map(k => '<div style="border-left:4px solid ' + (k[1] < 0 ? '#B91C1C' : '#15803D') + ';padding:4px 8px;background:#F9FAFB"><div style="font-size:11px;color:#6B7280">' + k[0] + '</div><div style="font-size:18px;font-weight:700">' + fmt$(k[1]) + '</div>' + (k[2] ? '<div style="font-size:11px;color:#6B7280">' + escA(k[2]) + '</div>' : '') + '</div>').join('') + '</div>';
+  ['Activo', 'Pasivo y patrimonio', 'Ingresos', 'Gastos'].forEach(bl => {
+    const gs = a.grupos.filter(g => g.bloque === bl);
+    const tot = gs.reduce((s, g) => s + g.valor, 0), totB = b ? b.grupos.filter(g => g.bloque === bl).reduce((s, g) => s + g.valor, 0) : null;
+    html += '<p style="margin:12px 0 4px;font-weight:700;color:#003B49">' + bl + '</p><table><thead><tr><th>Nota</th><th>Grupo</th><th style="text-align:right">' + fDMA(r.act.hasta) + '</th>' + (b ? '<th style="text-align:right">' + fDMA(r.ant.hasta) + '</th><th style="text-align:right">Variación</th>' : '') + '</tr></thead><tbody>' +
+      gs.map(g => { const v0 = ant(g.bloque + g.nota + g.grupo); return '<tr' + (g.nota === '?' ? ' style="background:#FEE2E2"' : '') + '><td>' + escA(g.nota) + '</td><td><details><summary style="cursor:pointer">' + escA(g.grupo) + '</summary><div style="font-size:11px">' + g.cuentas.map(c => escA(c.codigo + ' ' + c.nombre) + ' ' + fmt$(c.valor)).join('<br>') + '</div></details></td>' + tdR(g.valor) + (b ? tdR(v0) + tdR(g.valor - v0) : '') + '</tr>'; }).join('') +
+      '<tr style="font-weight:700;background:#FDE3D8"><td></td><td>Total ' + bl.toLowerCase() + '</td>' + tdR(tot) + (b ? tdR(totB) + tdR(tot - totB) : '') + '</tr></tbody></table>';
+  });
+  html += '<p style="font-weight:700;margin:10px 0 0">Resultado (ingresos − gastos): ' + fmt$(a.resultado) + (b ? ' · período anterior: ' + fmt$(b.resultado) : '') + ' · Control: activo − pasivo y patrimonio = ' + fmt$(a.activo - a.pasivo) + (a.activo - a.pasivo === a.resultado ? ' ✅' : ' ⚠️') + '</p>';
+  if (a.sinMapa.length) html += '<p style="color:#B91C1C;font-size:12px">Cuentas sin nota en el mapa (agrégalas a MAPA_CUENTAS_BALANCE.xlsx): ' + a.sinMapa.map(c => escA(c.codigo + ' ' + c.nombre)).join(' · ') + '</p>';
+  if (b && b.sinMapa.length) html += '<p style="color:#B45309;font-size:12px">En el período anterior hay cuentas que el mapa no tiene: ' + b.sinMapa.map(c => escA(c.codigo + ' ' + c.nombre)).join(' · ') + '</p>';
+  if (a.porRevisar.length) html += '<p style="font-size:12px;color:#B45309">Por confirmar con Claudia o el contador: ' + a.porRevisar.map(x => escA(x.cuenta.codigo + ' ' + x.cuenta.nombre + ': ' + x.nota)).join(' · ') + '</p>';
+  html += '</div>';
+  document.getElementById('preSalida').innerHTML = html;
+}
+function descargarPrebalanceExcel() {
+  const r = preRes; if (!r) { toast('Primero genera el pre-balance.'); return; }
+  const wb = XLSX.utils.book_new(), b = r.b;
+  const filas = [['PRE-BALANCE (no oficial) · Defontana ' + fDMA(r.act.desde) + ' al ' + fDMA(r.act.hasta) + ' · generado ' + new Date().toLocaleDateString('es-CL')], [],
+    ['Bloque', 'Nota', 'Grupo', fDMA(r.act.hasta)].concat(b ? [fDMA(r.ant.hasta), 'Variación'] : [])];
+  r.a.grupos.forEach(g => { const v0 = b ? ((b.grupos.find(x => x.bloque + x.nota + x.grupo === g.bloque + g.nota + g.grupo) || {}).valor || 0) : null; filas.push([g.bloque, g.nota, g.grupo, g.valor].concat(b ? [v0, g.valor - v0] : [])); });
+  filas.push([], ['', '', 'Resultado del período', r.a.resultado].concat(b ? [r.b.resultado] : []));
+  if (r.corr) { const c = r.corr; filas.push(['', '', 'Ajustes ya decididos (precio)', c.decidido], ['', '', 'Ajustes decididos (doble conteo)', c.dobleDecidido || 0], ['', '', 'Resultado con ajustes decididos', r.a.resultado + c.decidido + (c.dobleDecidido || 0)], ['', '', 'Sin decidir (precio)', c.sinDecidir], ['', '', 'Doble conteo probable', c.dobleProbable || 0], ['', '', 'Doble conteo por revisar', c.dobleRevisar || 0]); }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filas), 'Pre-balance');
+  const det = [['Bloque', 'Nota', 'Grupo', 'Código', 'Cuenta', 'Saldo']];
+  r.a.grupos.forEach(g => g.cuentas.forEach(c => det.push([g.bloque, g.nota, g.grupo, c.codigo, c.nombre, c.valor])));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), 'Detalle por cuenta');
+  XLSX.writeFile(wb, 'PreBalance_' + r.act.hasta.slice(0, 7) + '_(no_oficial).xlsx');
 }
 
 /* ---------------- Rendimiento de ingenieros (26-11-2026) ----------------
