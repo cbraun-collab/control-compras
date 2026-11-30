@@ -128,7 +128,7 @@
       <button class="tab" data-view="admrend" data-modulo="Administración">Rendimiento ingenieros</button>
       <button class="tab" data-view="admcentros" data-modulo="Administración">Centros de costo</button>
       <button class="tab" data-view="admcreditos" data-modulo="Administración">Créditos y tarjetas</button>
-      <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="oc">Reporte de OC</button>
+      <button class="tab" data-view="admoc" data-modulo="Administración">Reporte de OC</button>
       <button class="tab" data-view="admconc" data-modulo="Administración">Conciliación bancaria</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="pre">Pre-balance</button>
       <button class="tab" data-view="admpend" data-modulo="Administración" data-pend="cierre">Cierre mensual</button>
@@ -569,6 +569,25 @@
       </div>
       <div id="concSalida"></div>
       <div class="card"><b>Conciliaciones guardadas</b><div id="concHist" style="margin-top:6px"></div></div>
+    </section>
+
+    <section id="view-admoc" class="view hidden">
+      <div class="card">
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Revisa las OC de Defontana: <b>sin factura</b>, <b>sin recepción</b>, con <b>diferencia de monto</b> y <b>abiertas</b> hace mucho. Si agregas el <b>Registro de Compras del SII</b>, también lista las facturas que no están ligadas a ninguna OC y propone la OC que calza por RUT y monto. Los archivos se leen en este computador y no se suben.</p>
+        <ol style="font-size:12px;margin:0 0 8px;padding-left:18px">
+          <li>Defontana → Compras → Informes de OC → <b>Exportación de datos OC</b> (Excel).</li>
+          <li>Opcional: SII → Registro de Compras y Ventas → Compras → mes → <b>Descargar detalles</b> (CSV).</li>
+          <li>Elige los archivos, define desde qué fecha y presiona <b>Generar</b>.</li>
+        </ol>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <label class="secondary" style="width:auto;margin:0;padding:8px 12px;cursor:pointer;border:2px solid #CF4520;border-radius:6px;color:#CF4520;font-weight:600">📎 Elegir archivos<input type="file" multiple accept=".xls,.xlsx,.csv,.txt" style="display:none" onchange="repOCArchivos(this)"></label>
+          <div style="width:130px"><label>OC desde</label><input id="roDesde" value="01-01-2026" placeholder="dd-mm-aaaa"></div>
+          <button class="primary" style="width:auto;margin:0" onclick="generarReporteOC()">Generar</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="descargarReporteOCExcel()">Descargar Excel</button>
+        </div>
+        <div id="roArchivos" style="font-size:13px;margin-top:8px"></div>
+      </div>
+      <div id="roSalida"></div>
     </section>
 
     <section id="view-admpend" class="view hidden">
@@ -2765,6 +2784,194 @@ function descargarConciliacionExcel() {
   XLSX.writeFile(wb, 'Conciliacion_bancaria_' + (concRes[0].hasta || '') + '.xlsx');
 }
 document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => { if (btn.dataset.view === 'admconc') iniciarConciliacion(); }));
+
+/* ===== Reporte de OC: export «Informe General OC» de Defontana (+ Registro de Compras del SII, opcional) ===== */
+var REPOC = (function () {
+  var t = function (v) { return v == null ? '' : String(v).trim(); };
+  var N = function (s) { return t(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); };
+  // Montos del export: «34,714.00» (coma de miles, punto decimal) o «34.714» (punto de miles)
+  function monto(v) {
+    if (typeof v === 'number') return Math.round(v);
+    var s = t(v).replace(/[$\s]/g, ''); if (!s) return 0;
+    var neg = /^-/.test(s);
+    if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');          // 1.234,56
+    else if (/\.\d{1,2}$/.test(s) && /,/.test(s)) s = s.replace(/,/g, '');         // 1,234.56
+    else if (/\.\d{1,2}$/.test(s)) s = s;                                          // 1234.5
+    else s = s.replace(/[.,]/g, '');                                               // 1.234 / 1,234
+    var n = Math.round(Math.abs(parseFloat(s.replace(/[^0-9.]/g, '')) || 0));
+    return neg ? -n : n;
+  }
+  function fecha(s) { var m = t(s).match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2); m = t(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ''; }
+  function rut(s) { return t(s).replace(/[.\s]/g, '').toUpperCase().replace(/^0+/, ''); }
+  function dias(a, b) { return Math.round((Date.parse(b) - Date.parse(a)) / 86400000); }
+  function idx(h, re) { for (var j = 0; j < h.length; j++) if (re.test(N(h[j]))) return j; return -1; }
+
+  function leerOCDefontana(a) {
+    var hi = -1; for (var i = 0; i < Math.min(a.length, 15); i++) if (/NRO OC/.test(a[i].map(N).join('|')) && /ESTADO O\/C/.test(a[i].map(N).join('|'))) { hi = i; break; }
+    if (hi < 0) throw new Error('No es el «Informe General OC» de Defontana (Compras → Informes de OC → Exportación de datos OC).');
+    var h = a[hi], c = {
+      rut: idx(h, /^RUT PROVEEDOR$/), prov: idx(h, /^PROVEEDOR$/), cc: idx(h, /^ID CENTRO/), ccN: idx(h, /^CENTRO NEGOCIOS$/), oc: idx(h, /^NRO OC$/),
+      cond: idx(h, /^CONDICION DE PAGO$/), est: idx(h, /^ESTADO O\/C$/), fe: idx(h, /^FECHA$/), neto: idx(h, /^MONTO NETO$/), total: idx(h, /^MONTO TOTAL$/),
+      ord: idx(h, /^CANT\. ORDENADA$/), rec: idx(h, /^CANT\. RECIBIDA$/), req: idx(h, /^REQUISICION ASOC$/)
+    };
+    var docs = []; for (var k = 1; k <= 7; k++) docs.push({ ref: idx(h, new RegExp('^DOC ' + k + ' - REF')), n: idx(h, new RegExp('^DOC ' + k + ' - N')), m: idx(h, new RegExp('^DOC ' + k + ' - MONTO')), f: idx(h, new RegExp('^DOC ' + k + ' - FECHA')) });
+    var recs = []; for (k = 1; k <= 4; k++) recs.push(idx(h, new RegExp('^RECEP ' + k + ' - FECHA')));
+    var m = {};
+    for (i = hi + 1; i < a.length; i++) {
+      var r = a[i], n = t(r[c.oc]); if (!n) continue;
+      var o = m[n] || (m[n] = { oc: n, rut: rut(r[c.rut]), proveedor: t(r[c.prov]), centro: t(r[c.cc]), obra: t(r[c.ccN]), condicion: t(r[c.cond]), estado: N(r[c.est]),
+        fecha: fecha(r[c.fe]), neto: monto(r[c.neto]), total: monto(r[c.total]), ordenada: 0, recibida: 0, requisicion: t(r[c.req]), facturas: {}, ultimaRecepcion: '' });
+      o.ordenada += monto(r[c.ord] && String(r[c.ord]).replace(/\.\d+$/, '')); o.recibida += monto(r[c.rec] && String(r[c.rec]).replace(/\.\d+$/, ''));
+      docs.forEach(function (d) {
+        var ref = t(r[d.ref]); if (!ref) return;
+        var folio = t(r[d.n]); o.facturas[ref + '|' + folio] = { tipo: ref, folio: folio, monto: monto(r[d.m]), fecha: fecha(r[d.f]) };
+      });
+      recs.forEach(function (ci) { var f = fecha(r[ci]); if (f && f > o.ultimaRecepcion) o.ultimaRecepcion = f; });
+    }
+    return Object.keys(m).map(function (k) { var o = m[k]; o.facturas = Object.keys(o.facturas).map(function (x) { return o.facturas[x]; }); o.facturado = o.facturas.reduce(function (s, f) { return s + (/^NC/.test(f.tipo) ? -f.monto : f.monto); }, 0); return o; });
+  }
+
+  // Registro de Compras del SII (CSV con «;») o un Excel con columnas RUT / Folio / Neto
+  function leerRCV(a) {
+    var hi = -1; for (var i = 0; i < Math.min(a.length, 15); i++) { var j = a[i].map(N).join('|'); if (/RUT PROVEEDOR/.test(j) && /FOLIO/.test(j)) { hi = i; break; } }
+    if (hi < 0) throw new Error('No reconozco el Registro de Compras (se esperan columnas «RUT Proveedor» y «Folio»).');
+    var h = a[hi], c = { tipo: idx(h, /^TIPO DOC/), rut: idx(h, /^RUT PROVEEDOR$/), razon: idx(h, /^RAZON SOCIAL/), folio: idx(h, /^FOLIO$/), fe: idx(h, /^FECHA DOCTO|^FECHA EMISION|^FECHA$/),
+      neto: idx(h, /^MONTO NETO$/), exento: idx(h, /^MONTO EXENTO$/), total: idx(h, /^MONTO TOTAL$/) };
+    var out = [];
+    for (i = hi + 1; i < a.length; i++) {
+      var r = a[i]; if (!t(r[c.folio]) || !t(r[c.rut])) continue;
+      var tipo = t(r[c.tipo]), signo = /^61$|CREDITO/.test(N(tipo)) ? -1 : 1;
+      out.push({ tipo: tipo, rut: rut(r[c.rut]), proveedor: t(r[c.razon]), folio: t(r[c.folio]).replace(/^0+/, ''), fecha: fecha(r[c.fe]),
+        neto: signo * (monto(r[c.neto]) + monto(r[c.exento])), total: signo * monto(r[c.total]) });
+    }
+    return out;
+  }
+
+  function tol(x) { return Math.max(10000, Math.abs(x) * 0.02); }
+  function reporte(ocs, facturas, hoy) {
+    var vivas = ocs.filter(function (o) { return o.estado !== 'NULA'; });
+    var res = { hoy: hoy, totalOC: vivas.length, sinFactura: [], sinRecepcion: [], diferencias: [], abiertas: [], facturasPropuesta: [], facturasSinOC: [], facturasLigadas: 0 };
+    // Facturas del SII: ¿ya ligadas a una OC en Defontana? Si no, proponer OC por RUT + monto.
+    if (facturas && facturas.length) {
+      var ligadas = {}; vivas.forEach(function (o) { o.facturas.forEach(function (f) { ligadas[o.rut + '|' + String(f.folio).replace(/^0+/, '')] = o.oc; }); });
+      var rutsConOC = {}; vivas.forEach(function (o) { rutsConOC[o.rut] = true; });
+      var usadas = {};
+      facturas.forEach(function (f) {
+        if (ligadas[f.rut + '|' + f.folio]) { res.facturasLigadas++; return; }
+        var cand = vivas.filter(function (o) { return o.rut === f.rut && !usadas[o.oc] && o.facturado < o.neto - tol(o.neto) && o.fecha <= sumar(f.fecha, 5) && o.fecha >= sumar(f.fecha, -180); });
+        var falta = function (o) { return o.neto - o.facturado; };
+        var mejor = cand.filter(function (o) { return Math.abs(falta(o) - f.neto) <= tol(f.neto); }).sort(function (x, y) { return Math.abs(falta(x) - f.neto) - Math.abs(falta(y) - f.neto) || Math.abs(dias(x.fecha, f.fecha)) - Math.abs(dias(y.fecha, f.fecha)); })[0];
+        if (mejor) { usadas[mejor.oc] = 1; res.facturasPropuesta.push({ factura: f, ocs: [mejor.oc], netoOC: falta(mejor), diferencia: f.neto - falta(mejor), tipo: Math.abs(f.neto - falta(mejor)) <= 10 ? 'Coincide' : 'Diferencia menor' }); return; }
+        var sub = subconjunto(cand.slice(0, 16), f.neto, falta);
+        if (sub) { sub.forEach(function (o) { usadas[o.oc] = 1; }); var s = sub.reduce(function (a, o) { return a + falta(o); }, 0); res.facturasPropuesta.push({ factura: f, ocs: sub.map(function (o) { return o.oc; }), netoOC: s, diferencia: f.neto - s, tipo: 'Varias OC' }); return; }
+        res.facturasSinOC.push({ factura: f, proveedorConOC: !!rutsConOC[f.rut] });
+      });
+      // las OC que recibieron propuesta ya no cuentan como «sin factura»
+      res.facturasPropuesta.forEach(function (p) { p.ocs.forEach(function (n) { usadas[n] = 1; }); });
+      res._usadas = usadas;
+    }
+    var usadas2 = res._usadas || {}; delete res._usadas;
+    vivas.forEach(function (o) {
+      var edad = dias(o.fecha, hoy), abierta = /APROBADA|PARCIAL/.test(o.estado);
+      if (!o.facturas.length && !usadas2[o.oc] && edad > 15 && o.estado !== 'CERRADA') res.sinFactura.push(o);
+      if (/APROBADA/.test(o.estado) && o.recibida === 0 && edad > 15) res.sinRecepcion.push(o);
+      if (o.facturas.length && Math.abs(o.facturado - o.neto) > tol(o.neto)) res.diferencias.push(o);
+      if (abierta && edad > 30) res.abiertas.push(o);
+    });
+    var porMonto = function (a, b) { return Math.abs(b.neto) - Math.abs(a.neto); };
+    res.sinFactura.sort(porMonto); res.sinRecepcion.sort(porMonto); res.abiertas.sort(porMonto);
+    res.diferencias.sort(function (a, b) { return Math.abs(b.facturado - b.neto) - Math.abs(a.facturado - a.neto); });
+    return res;
+  }
+  function sumar(f, n) { return f ? new Date(Date.parse(f) + n * 86400000).toISOString().slice(0, 10) : '9999-12-31'; }
+  function subconjunto(items, objetivo, val) {
+    var n = items.length; if (n < 2) return null;
+    for (var mask = 1; mask < (1 << n); mask++) {
+      var bits = 0, s = 0; for (var i = 0; i < n; i++) if (mask & (1 << i)) { bits++; s += val(items[i]); }
+      if (bits >= 2 && bits <= 6 && Math.abs(s - objetivo) <= 10) { var r = []; for (i = 0; i < n; i++) if (mask & (1 << i)) r.push(items[i]); return r; }
+    }
+    return null;
+  }
+  return { leerOCDefontana: leerOCDefontana, leerRCV: leerRCV, reporte: reporte, monto: monto };
+})();
+
+/* ---------------- Reporte de OC (30-11-2026) ----------------
+   Lee aquí (sin subirlos) el «Informe General OC» de Defontana y, si está, el Registro de Compras del SII. */
+let repOC = { ocs: null, rcv: null, res: null };
+async function repOCArchivos(input) {
+  const out = [];
+  for (const f of input.files) {
+    try {
+      const buf = await f.arrayBuffer();
+      let a;
+      if (/\.csv$/i.test(f.name) || /\.txt$/i.test(f.name)) {
+        const txt = new TextDecoder(/�/.test(new TextDecoder('utf-8').decode(buf.slice(0, 5000))) ? 'windows-1252' : 'utf-8').decode(buf);
+        const sep = (txt.split('\n')[0].match(/;/g) || []).length > (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+        a = txt.split(/\r?\n/).map(l => l.split(sep));
+      } else {
+        const wb = XLSX.read(buf, { type: 'array' });
+        a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      }
+      const cab = a.slice(0, 15).map(r => r.join('|')).join('\n');
+      if (/Nro OC/i.test(cab)) { repOC.ocs = REPOC.leerOCDefontana(a); out.push('✅ <b>OC de Defontana</b>: ' + repOC.ocs.length + ' OC (' + escA(f.name) + ')'); }
+      else { repOC.rcv = REPOC.leerRCV(a); out.push('✅ <b>Registro de Compras</b>: ' + repOC.rcv.length + ' documentos (' + escA(f.name) + ')'); }
+    } catch (e) { out.push('❌ ' + escA(f.name) + ': ' + escA(e.message)); }
+  }
+  input.value = '';
+  document.getElementById('roArchivos').innerHTML = out.join('<br>');
+}
+function generarReporteOC() {
+  if (!repOC.ocs) { toast('Agrega el «Informe General OC» de Defontana.'); return; }
+  const desde = fechaAnalisisUI(document.getElementById('roDesde').value) || '2000-01-01';
+  const hoy = new Date().toISOString().slice(0, 10);
+  const ocs = repOC.ocs.filter(o => o.fecha >= desde);
+  const rcv = repOC.rcv ? repOC.rcv.filter(f => !f.fecha || f.fecha >= desde) : null;
+  repOC.res = REPOC.reporte(ocs, rcv, hoy);
+  dibujarReporteOC();
+}
+function fechaAnalisisUI(s) { const m = String(s || '').trim().match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : ''; }
+function dibujarReporteOC() {
+  const r = repOC.res, MAX = 60;
+  const sum = (l, f) => l.reduce((s, x) => s + f(x), 0);
+  const tdR = v => '<td style="text-align:right;white-space:nowrap">' + fmt$(v) + '</td>';
+  const filaOC = o => '<td>' + escA(o.oc) + '</td><td style="white-space:nowrap">' + fDMA(o.fecha) + '</td><td>' + escA(o.proveedor) + '</td><td style="font-size:11px">' + escA(o.obra || o.centro) + '</td><td style="font-size:11px">' + escA(o.estado.toLowerCase()) + '</td>' + tdR(o.neto);
+  const tabla = (titulo, nota, lista, cab, fila, total) => '<div class="card"><b style="color:#003B49">' + titulo + ' · ' + lista.length + (total != null ? ' · ' + fmt$(total) : '') + '</b><p style="font-size:12px;color:#6B7280;margin:2px 0 6px">' + nota + '</p>' +
+    (lista.length ? '<div style="overflow-x:auto"><table><thead><tr>' + cab.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + lista.slice(0, MAX).map(x => '<tr>' + fila(x) + '</tr>').join('') + '</tbody></table></div>' + (lista.length > MAX ? '<p style="font-size:12px;color:#6B7280">Se muestran ' + MAX + ' (las de mayor monto). Todas están en el Excel.</p>' : '') : '<p style="font-size:12px">Nada pendiente.</p>') + '</div>';
+  const cabOC = ['OC', 'Fecha', 'Proveedor', 'Obra', 'Estado', 'Neto'];
+  const kp = [['OC en el período', r.totalOC], ['Sin factura (+15 días)', r.sinFactura.length, sum(r.sinFactura, o => o.neto)], ['Sin recepción (+15 días)', r.sinRecepcion.length, sum(r.sinRecepcion, o => o.neto)],
+    ['Diferencia factura vs. OC', r.diferencias.length], ['Abiertas (+30 días)', r.abiertas.length, sum(r.abiertas, o => o.neto)]];
+  if (repOC.rcv) kp.push(['Facturas SII sin OC', r.facturasSinOC.length, sum(r.facturasSinOC, x => x.factura.neto)]);
+  let html = '<div class="card"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">' + kp.map(k => '<div style="border-left:4px solid #003B49;padding:4px 8px;background:#F9FAFB"><div style="font-size:11px;color:#6B7280">' + k[0] + '</div><div style="font-size:18px;font-weight:700">' + k[1] + '</div>' + (k[2] != null ? '<div style="font-size:11px;color:#6B7280">' + fmt$(k[2]) + ' neto</div>' : '') + '</div>').join('') + '</div>' +
+    '<p style="font-size:12px;color:#6B7280;margin:8px 0 0">Al ' + fDMA(r.hoy) + '. «Sin factura» = la OC no tiene factura asociada en Defontana. Si la factura se contabilizó directo a costo de obra sin ligarla a la OC, aparece aquí y además puede estar contada dos veces (ver CORRECCIONES_COSTO_OBRA_2026).</p></div>';
+  if (repOC.rcv) {
+    html += tabla('Facturas del SII: OC propuesta', 'Facturas recibidas que no están ligadas a ninguna OC en Defontana, con la OC que calza por RUT y monto (±2% o $10.000). Revisar y ligarlas.', r.facturasPropuesta,
+      ['Factura', 'Fecha', 'Proveedor', 'Neto factura', 'OC propuesta', 'Neto OC', 'Diferencia', 'Calce'],
+      p => '<td>' + escA(p.factura.tipo + ' ' + p.factura.folio) + '</td><td>' + fDMA(p.factura.fecha) + '</td><td>' + escA(p.factura.proveedor) + '</td>' + tdR(p.factura.neto) + '<td>' + escA(p.ocs.join(' + ')) + '</td>' + tdR(p.netoOC) + tdR(p.diferencia) + '<td>' + p.tipo + '</td>', sum(r.facturasPropuesta, p => p.factura.neto));
+    html += tabla('Facturas del SII sin OC', 'No calzan con ninguna OC abierta del mismo proveedor. Si el proveedor nunca usa OC (telefonía, servicios básicos, seguros) es normal; si es un proveedor de materiales, falta la OC.', r.facturasSinOC.slice().sort((a, b) => b.factura.neto - a.factura.neto),
+      ['Factura', 'Fecha', 'Proveedor', 'RUT', 'Neto', '¿Proveedor usa OC?'],
+      x => '<td>' + escA(x.factura.tipo + ' ' + x.factura.folio) + '</td><td>' + fDMA(x.factura.fecha) + '</td><td>' + escA(x.factura.proveedor) + '</td><td>' + escA(x.factura.rut) + '</td>' + tdR(x.factura.neto) + '<td>' + (x.proveedorConOC ? '<b style="color:#B91C1C">Sí: falta la OC</b>' : 'No (normal)') + '</td>', sum(r.facturasSinOC, x => x.factura.neto));
+  }
+  html += tabla('OC sin factura (más de 15 días)', 'OC emitidas sin factura asociada. Pedir la factura al proveedor o ligarla en Defontana.', r.sinFactura, cabOC, filaOC, sum(r.sinFactura, o => o.neto));
+  html += tabla('OC sin recepción (más de 15 días)', 'Aprobadas y sin nada recibido. Confirmar con bodega o el proveedor; si ya no van, anularlas.', r.sinRecepcion, cabOC, filaOC, sum(r.sinRecepcion, o => o.neto));
+  html += tabla('Diferencia de monto factura vs. OC', 'La suma de las facturas ligadas difiere del neto de la OC en más de 2% o $10.000.', r.diferencias, cabOC.concat(['Facturado', 'Diferencia', 'Facturas']), o => filaOC(o) + tdR(o.facturado) + tdR(o.facturado - o.neto) + '<td style="font-size:11px">' + escA(o.facturas.map(f => f.tipo + ' ' + f.folio).join(', ')) + '</td>');
+  html += tabla('OC abiertas (más de 30 días)', 'Aprobadas o recibidas en parte hace más de 30 días. Cerrar las que ya no siguen.', r.abiertas, cabOC, filaOC, sum(r.abiertas, o => o.neto));
+  document.getElementById('roSalida').innerHTML = html;
+}
+function descargarReporteOCExcel() {
+  const r = repOC.res; if (!r) { toast('Primero genera el reporte.'); return; }
+  const wb = XLSX.utils.book_new(), cab = ['OC', 'Fecha', 'Proveedor', 'RUT', 'Obra', 'Centro', 'Estado', 'Neto', 'Facturado', 'Facturas', 'Requisición'];
+  const fila = o => [o.oc, fDMA(o.fecha), o.proveedor, o.rut, o.obra, o.centro, o.estado, o.neto, o.facturado, o.facturas.map(f => f.tipo + ' ' + f.folio).join(', '), o.requisicion];
+  const hoja = (nombre, filas) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filas), nombre);
+  if (repOC.rcv) {
+    hoja('Facturas con OC propuesta', [['Tipo', 'Folio', 'Fecha', 'Proveedor', 'RUT', 'Neto factura', 'OC propuesta', 'Neto OC', 'Diferencia', 'Calce']].concat(r.facturasPropuesta.map(p => [p.factura.tipo, p.factura.folio, fDMA(p.factura.fecha), p.factura.proveedor, p.factura.rut, p.factura.neto, p.ocs.join(' + '), p.netoOC, p.diferencia, p.tipo])));
+    hoja('Facturas sin OC', [['Tipo', 'Folio', 'Fecha', 'Proveedor', 'RUT', 'Neto', 'Proveedor usa OC']].concat(r.facturasSinOC.map(x => [x.factura.tipo, x.factura.folio, fDMA(x.factura.fecha), x.factura.proveedor, x.factura.rut, x.factura.neto, x.proveedorConOC ? 'Sí' : 'No'])));
+  }
+  hoja('OC sin factura', [cab].concat(r.sinFactura.map(fila)));
+  hoja('OC sin recepcion', [cab].concat(r.sinRecepcion.map(fila)));
+  hoja('Diferencias', [cab.concat(['Diferencia'])].concat(r.diferencias.map(o => fila(o).concat([o.facturado - o.neto]))));
+  hoja('OC abiertas', [cab].concat(r.abiertas.map(fila)));
+  XLSX.writeFile(wb, 'Reporte_OC_' + r.hoy + '.xlsx');
+}
 
 /* ---------------- Rendimiento de ingenieros (26-11-2026) ----------------
    Fuente: «Centros de Costos» del flujo (solo lectura), mismos criterios que «analisis detallado».
