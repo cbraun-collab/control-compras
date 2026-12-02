@@ -301,6 +301,20 @@
         </div>
         <div id="rec-lista" style="margin-top:10px;"></div>
       </div>
+      <div class="card">
+        <h3>↩️ Devolución a proveedor</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Material recibido que vuelve al proveedor (defectuoso, no corresponde o llegó de más).
+          Se busca la <b>recepción</b> (guía) con que llegó. Sale del stock de bodega. Si el proveedor <b>repone</b>, la OC vuelve a quedar
+          pendiente y se recibe con la guía nueva. Si emite <b>nota de crédito</b>, queda en espera hasta anotar la NC.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="dvp-buscar" placeholder="OC, proveedor, RUT, N° guía o código…" style="flex:1; min-width:200px; margin:0;"
+                 onkeydown="if(event.key==='Enter') buscarRecepcionesDevolucion()">
+          <button class="secondary" onclick="buscarRecepcionesDevolucion()" style="width:auto; margin:0;">Buscar</button>
+        </div>
+        <div id="dvp-lista" style="margin-top:10px;"></div>
+        <h4 style="margin:16px 0 6px;">Devoluciones en espera <button class="secondary" style="width:auto;margin:0 0 0 8px;padding:2px 10px;font-size:12px" onclick="cargarDevolucionesProveedor()">↻</button></h4>
+        <div id="dvp-pendientes" style="font-size:12px;color:#888">Toca ↻ para ver las devoluciones que esperan nota de crédito o reposición.</div>
+      </div>
     </section>
 
     <!-- ===================== VISTA: ENTREGA EN OBRA (Bodega) ===================== -->
@@ -788,7 +802,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -2033,6 +2047,86 @@ async function verRecepcionesOC(det, nOC) {
     : 'Sin recepciones todavía.';
 }
 
+/* ---------------- Devolución a proveedor (02-12-2026, DevolucionesProveedor.js) ---------------- */
+const escD = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+let dvpLineas = [], dvpMotivos = [];
+async function buscarRecepcionesDevolucion() {
+  const caja = document.getElementById('dvp-lista');
+  const termino = document.getElementById('dvp-buscar').value.trim();
+  if (termino.length < 2) { toast('Escribe al menos 2 letras o números.'); return; }
+  caja.innerHTML = '<p style="color:#888;font-size:12px">Buscando…</p>';
+  const res = await callBackend('recepcionesParaDevolucion', { termino });
+  if (!res.ok) { caja.innerHTML = '<p style="color:#c0392b">Error: ' + escD(res.error) + '</p>'; return; }
+  dvpLineas = res.data || []; dvpMotivos = res.motivos || [];
+  if (!dvpLineas.length) { caja.innerHTML = '<p style="color:#888;font-size:12px">No hay material recibido que coincida (o ya se devolvió todo).</p>'; return; }
+  caja.innerHTML = dvpLineas.map((l, i) => `
+    <div class="dvp-linea" data-i="${i}" style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:8px">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+        <b style="color:var(--teal)">${escD(l.descripcion)}</b><span style="font-size:12px;color:#555">${escD(l.codigo)}</span></div>
+      <div style="font-size:12px;color:#777">${escD(l.nOC)} · ${escD(l.proveedor)} · guía ${escD(l.nGuia)} (${escD(l.idRecepcion)}, ${escD(l.fecha)}) · ${escD(l.nReq)} · ${escD(l.centroCosto)}</div>
+      <div style="font-size:12px;margin-top:2px">Recibido ${l.recibida} ${escD(l.unidad)}${l.devuelta ? ' · ya devuelto ' + l.devuelta : ''} · <b>se puede devolver ${l.saldo}</b> · precio OC ${pesosCL(l.precio)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
+        <label style="font-size:11px;margin:0">Cantidad *<input type="number" class="dvp-cant" min="0" max="${l.saldo}" step="any" style="width:80px;margin:0" placeholder="0"></label>
+        <label style="font-size:11px;margin:0">Motivo *<select class="dvp-motivo" style="margin:0"><option value="">— Elige —</option>${dvpMotivos.map(m => `<option>${escD(m)}</option>`).join('')}</select></label>
+        <label style="font-size:11px;margin:0">El proveedor… *<select class="dvp-resol" style="margin:0"><option value="">— Elige —</option><option value="NOTA DE CREDITO">emite nota de crédito</option><option value="REPOSICION">repone el material</option></select></label>
+        <label style="font-size:11px;margin:0">N° guía de devolución<input class="dvp-guia" style="max-width:120px;margin:0" placeholder="si se emitió"></label>
+        <label style="font-size:11px;margin:0;flex:1;min-width:160px">Observación<input class="dvp-obs" style="margin:0" placeholder="detalle del problema"></label>
+        <button type="button" class="primary" style="width:auto;margin:0" onclick="registrarDevolucionProveedorUI(this)">Registrar devolución</button>
+      </div></div>`).join('');
+}
+async function registrarDevolucionProveedorUI(btn) {
+  const caja = btn.closest('.dvp-linea'), l = dvpLineas[Number(caja.dataset.i)];
+  const cantidad = Number(caja.querySelector('.dvp-cant').value), motivo = caja.querySelector('.dvp-motivo').value, resolucion = caja.querySelector('.dvp-resol').value;
+  if (!(cantidad > 0)) { toast('Indica la cantidad que se devuelve.'); return; }
+  if (cantidad > l.saldo) { toast('De esa recepción se pueden devolver ' + l.saldo + '.'); return; }
+  if (!motivo || !resolucion) { toast('Elige el motivo y si el proveedor emite nota de crédito o repone.'); return; }
+  if (!confirm('Devolver ' + cantidad + ' ' + l.unidad + ' de ' + l.descripcion + ' a ' + l.proveedor + '?\nSale del stock de bodega.')) return;
+  if (btn.disabled) return; btn.disabled = true; const t = btn.textContent; btn.textContent = 'Guardando…';
+  try {
+    const res = await callBackend('registrarDevolucionProveedor', { idRecepcion: l.idRecepcion, codigo: l.codigo, cantidad, motivo, resolucion,
+      nGuiaDevolucion: caja.querySelector('.dvp-guia').value, observacion: caja.querySelector('.dvp-obs').value, usuario: currentUser });
+    if (!res.ok) { toast('No se guardó: ' + res.error); return; }
+    toast(res.idDevolucion + ' registrada (' + res.estado + (res.monto ? ', ' + pesosCL(res.monto) : '') + ')');
+    buscarRecepcionesDevolucion(); cargarDevolucionesProveedor();
+  } finally { btn.disabled = false; btn.textContent = t; }
+}
+async function cargarDevolucionesProveedor() {
+  const caja = document.getElementById('dvp-pendientes');
+  caja.innerHTML = 'Cargando…';
+  const res = await callBackend('listarDevolucionesProveedor', { soloPendientes: true });
+  if (!res.ok) { caja.innerHTML = '<span style="color:#c0392b">Error: ' + escD(res.error) + '</span>'; return; }
+  if (!res.data.length) { caja.innerHTML = 'No hay devoluciones en espera.'; return; }
+  caja.innerHTML = '<div style="margin-bottom:6px">Esperando nota de crédito del proveedor: <b>' + pesosCL(res.esperaNC) + '</b></div>' + res.data.map(d => `
+    <div class="dvp-pend" data-id="${escD(d.id)}" data-monto="${Number(d.monto) || 0}" style="border-top:1px solid #eee;padding:6px 0;color:#333">
+      <b>${escD(d.id)}</b> · ${escD(d.fecha)} · ${escD(d.proveedor)} · ${escD(d.nOC)} · ${escD(d.descripcion)} × ${escD(d.cantidad)} ${escD(d.unidad)} · ${pesosCL(d.monto)} · ${escD(d.motivo)}${d.folioFactura ? ' · factura ' + escD(d.folioFactura) : ''}
+      · <span style="color:#CF4520;font-weight:bold">${escD(d.estado)}</span>
+      ${d.estado === 'ESPERA NOTA DE CREDITO' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end;margin-top:4px">
+        <label style="font-size:11px;margin:0">Factura que corrige *${(d.facturasPosibles || []).length
+          ? `<select class="nc-factura" style="margin:0">${d.facturasPosibles.length > 1 ? '<option value="">— Elige —</option>' : ''}${d.facturasPosibles.map(f => `<option value="${escD(f.folio)}">folio ${escD(f.folio)}</option>`).join('')}</select>`
+          : `<input class="nc-factura" style="max-width:110px;margin:0" placeholder="folio (no cargada)">`}</label>
+        <label style="font-size:11px;margin:0">Folio nota de crédito *<input class="nc-num" style="max-width:110px;margin:0"></label>
+        <label style="font-size:11px;margin:0">Fecha<input type="date" class="nc-fecha" style="margin:0"></label>
+        <label style="font-size:11px;margin:0">Monto<input type="number" class="nc-monto" style="max-width:110px;margin:0" value="${Number(d.monto) || 0}"></label>
+        <button type="button" class="secondary" style="width:auto;margin:0" onclick="registrarNCUI(this)">Anotar nota de crédito</button></div>`
+      : '<div style="font-size:11px;color:#777">Se recibe en «Recepción de materiales» buscando ' + escD(d.nOC) + ', con la guía nueva del proveedor.</div>'}
+    </div>`).join('');
+}
+async function registrarNCUI(btn) {
+  const caja = btn.closest('.dvp-pend');
+  const nNotaCredito = caja.querySelector('.nc-num').value.trim();
+  if (!nNotaCredito) { toast('Indica el folio de la nota de crédito.'); return; }
+  const folioFactura = caja.querySelector('.nc-factura').value.trim();
+  if (!folioFactura) { toast('Indica la factura que corrige la nota de crédito.'); return; }
+  if (btn.disabled) return; btn.disabled = true;
+  try {
+    const res = await callBackend('registrarNotaCreditoDevolucion', { idDevolucion: caja.dataset.id, nNotaCredito,
+      fechaNC: caja.querySelector('.nc-fecha').value, montoNC: Number(caja.querySelector('.nc-monto').value) || 0, folioFactura, usuario: currentUser });
+    if (!res.ok) { toast('No se guardó: ' + res.error); return; }
+    toast('Nota de crédito ' + nNotaCredito + ' anotada contra la factura ' + res.folioFactura + (res.facturaEnSistema ? '' : ' (aún no cargada en el sistema)') + (res.diferencia ? ' · diferencia con lo devuelto: ' + pesosCL(res.diferencia) : ''));
+    cargarDevolucionesProveedor();
+  } finally { btn.disabled = false; }
+}
+
 /* ---------------- Facturas ↔ recepciones ↔ centro de costo (24-11-2026) ---------------- */
 const pesosCL = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CL');
 let facturaEnTrabajo = null;
@@ -2218,7 +2312,9 @@ function lineaTrazabilidadHTML(l, esc) {
   if ((l.prestados || []).length || (l.recibidosPrestados || []).length) det.push(`<b>↔ Préstamos:</b> ` +
     (l.prestados || []).map(p => `${p.tipo === 'CESION' ? 'cedió' : 'prestó'} ${p.cantidad} a ${esc(p.otraReq)} (${esc(p.otraObra)}) · ${esc(p.estado)}${p.tipo === 'PRESTAMO' ? ' · devuelto ' + p.devuelta : ''} · ${esc(p.id)}`)
       .concat((l.recibidosPrestados || []).map(p => `${p.tipo === 'CESION' ? 'recibió cedido' : 'recibió prestado'} ${p.cantidad} de ${esc(p.otraReq)} (${esc(p.otraObra)}) · ${esc(p.estado)} · ${esc(p.id)}`)).join('<br>'));
+  if ((l.devolucionesProveedor || []).length) det.push(`<b>↩️ Devuelto a proveedor:</b> ` + l.devolucionesProveedor.map(d => `${esc(d.id)} · ${d.cantidad} · ${esc(d.fecha)} · ${esc(d.motivo)} · ${esc(d.nOC)} (${esc(d.recepcion)}) · ${esc(d.estado)}${d.notaCredito ? ' · nota de crédito ' + esc(d.notaCredito) + ' por ' + pesosCL(d.montoNC) : ''}${d.folioFactura ? ' · corrige factura ' + esc(d.folioFactura) : ''}`).join('<br>'));
   det.push(`<b>7. Entrega en obra:</b> ${l.entregas && l.entregas.length ? `${l.entregada} de ${l.pedida}<br>` + l.entregas.map(x => `${esc(x.id)} · ${x.cantidad} · ${esc(x.fecha)} · recibió ${esc(x.recibe)}${x.firma ? ` · <a href="${esc(x.firma)}" target="_blank">firma</a>` : ''}`).join('<br>') : '<span style="color:#999">pendiente</span>'}`);
+  if ((l.devolucionesObra || []).length) det.push(`<b>↩️ Devuelto desde obra:</b> ` + l.devolucionesObra.map(d => `${esc(d.id)} · ${d.cantidad} · ${esc(d.fecha)} · contra ${esc(d.entrega)} · ${esc(d.estadoMaterial)}${d.prestamo ? ' · salda ' + esc(d.prestamo) : ''}`).join('<br>'));
   const color = COLOR_ESTADO_LINEA[l.estado] || '#555';
   return `<details style="border-top:1px solid #eee;padding:6px 0;font-size:12px">
     <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap">
