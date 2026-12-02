@@ -146,8 +146,7 @@
       <div class="card">
         <h3>Nueva Requisición</h3>
         <label>Código de obra (centro de costo)</label>
-        <input id="req-cc" list="lista-obras" placeholder="Escribe parte del código o del nombre…" autocomplete="off" oninput="elegirObraReq()">
-        <datalist id="lista-obras"></datalist>
+        <select id="req-cc" onchange="elegirObraReq()"><option value="">— Elige la obra habilitada —</option></select>
         <label>Obra</label>
         <input id="req-obra" readonly style="background:#f0f0f0;" placeholder="Se completa al elegir el código">
         <label>Fecha necesaria en obra</label>
@@ -1827,20 +1826,13 @@ async function eliminarDocumentoUI(tipo, numero, btn) {
     const v = await callBackend('eliminarCadena', { documento: doc, usuario: currentUser, soloVer: true });
     if (!v.ok) { toast(v.error); return; }
     const c = v.cadena;
-    const detalle = 'Se eliminará ' + doc + ' con toda su cadena:
-
-' +
-      (c.requisiciones.length ? '• Requisiciones: ' + c.requisiciones.join(', ') + '
-' : '') +
-      (c.oc.length ? '• OC: ' + c.oc.join(', ') + '
-' : '') +
-      (c.facturas.length ? '• Facturas: ' + c.facturas.join(', ') + '
-' : '') +
-      '
-Filas por pestaña: ' + v.resumen.map(r => r.pestana + ' ' + r.filas).join(' · ') +
-      '
-
-Dejará de aparecer en la app (queda respaldo en ELIMINADOS). ¿Continuar?';
+    const NL = String.fromCharCode(10);
+    const detalle = 'Se eliminará ' + doc + ' con toda su cadena:' + NL + NL +
+      (c.requisiciones.length ? '• Requisiciones: ' + c.requisiciones.join(', ') + NL : '') +
+      (c.oc.length ? '• OC: ' + c.oc.join(', ') + NL : '') +
+      (c.facturas.length ? '• Facturas: ' + c.facturas.join(', ') + NL : '') +
+      NL + 'Filas por pestaña: ' + v.resumen.map(r => r.pestana + ' ' + r.filas).join(' · ') +
+      NL + NL + 'Dejará de aparecer en la app (queda respaldo en ELIMINADOS). ¿Continuar?';
     if (!confirm(detalle)) return;
     const motivo = prompt('Motivo (ej. «prueba»):', 'prueba');
     if (!motivo) return;
@@ -1859,8 +1851,9 @@ async function cargarObrasVigentes() {
   try {
     const r = await callBackend('obrasVigentes', {});
     obrasVigentes = r.data || [];
-    document.getElementById('lista-obras').innerHTML = obrasVigentes.map(o =>
-      '<option value="' + o.codigo + '">' + o.codigo + ' · ' + String(o.nombre).replace(/[<>"]/g, '') + '</option>').join('');
+    const selO = document.getElementById('req-cc'), prevO = selO.value;
+    selO.innerHTML = '<option value="">— Elige la obra habilitada —</option>' + obrasVigentes.map(o =>
+      '<option value="' + o.codigo + '">' + o.codigo + ' · ' + String(o.nombre).replace(/[<>"]/g, '') + '</option>').join(''); selO.value = prevO;
   } catch (e) { toast('No se pudo cargar la lista de obras: ' + e.message); }
 }
 function elegirObraReq() {
