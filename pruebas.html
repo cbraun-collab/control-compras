@@ -96,7 +96,7 @@
         <img src="logo.png" alt="SENERCOM" style="height:36px; width:auto; flex-shrink:0;">
       </div>
       <button id="menuBtn" aria-label="Menú" onclick="document.querySelector('nav').classList.toggle('abierto')">☰</button>
-      <h1>SENER<b>COM</b> · Compras</h1>
+      <h1>SENER<b>COM</b> · Compras <span style="font-size:11px;font-weight:400;color:#4A6068">PWA-ADQ-002</span></h1>
     </div>
     <span id="userBadge"></span>
   </header>
@@ -145,10 +145,11 @@
     <section id="view-requisicion" class="view">
       <div class="card">
         <h3>Nueva Requisición</h3>
-        <label>Centro de Costo</label>
-        <input id="req-cc" placeholder="Ej: 123-045-A26-CB">
+        <label>Código de obra (centro de costo)</label>
+        <input id="req-cc" list="lista-obras" placeholder="Escribe parte del código o del nombre…" autocomplete="off" oninput="elegirObraReq()">
+        <datalist id="lista-obras"></datalist>
         <label>Obra</label>
-        <input id="req-obra" placeholder="Ej: Edificio A">
+        <input id="req-obra" readonly style="background:#f0f0f0;" placeholder="Se completa al elegir el código">
         <label>Fecha necesaria en obra</label>
         <input id="req-fecha" type="date">
         <label>Criticidad</label>
@@ -780,7 +781,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -876,6 +877,7 @@ function obtenerPerfil(accessToken) {
     document.getElementById('appScreen').classList.remove('hidden');
     cargarRequisiciones();
     verificarAccesoAdmin();
+    cargarObrasVigentes();
   });
 }
 
@@ -1004,9 +1006,11 @@ async function enviarRequisicion() {
   if (!fechaNec) { toast('Indica la fecha necesaria en obra.'); return; }
   if (fechaNec < document.getElementById('req-fecha').min) { toast('La fecha necesaria en obra no puede ser anterior a hoy.'); return; }
 
+  const obraElegida = obrasVigentes.find(o => o.codigo === document.getElementById('req-cc').value.trim().toUpperCase());
+  if (!obraElegida) { toast('Elige el código de obra desde la lista (solo obras vigentes).'); return; }
   const payload = {
     usuario: currentUser,
-    centroCosto: document.getElementById('req-cc').value,
+    centroCosto: obraElegida.codigo,
     obra: document.getElementById('req-obra').value,
     fechaNecesaria: document.getElementById('req-fecha').value,
     criticidad: document.getElementById('req-criticidad').value,
@@ -1805,6 +1809,26 @@ function badgeCriticidad(c) {
 }
 
 let requisicionesActuales = []; // cache para poder filtrar sin volver a pedir al backend
+
+/* Obras vigentes (adjudicadas sin terminar, del flujo FOR-COM-013): se elige por código. */
+let obrasVigentes = [];
+async function cargarObrasVigentes() {
+  try {
+    const r = await callBackend('obrasVigentes', {});
+    obrasVigentes = r.data || [];
+    document.getElementById('lista-obras').innerHTML = obrasVigentes.map(o =>
+      '<option value="' + o.codigo + '">' + o.codigo + ' · ' + String(o.nombre).replace(/[<>"]/g, '') + '</option>').join('');
+  } catch (e) { toast('No se pudo cargar la lista de obras: ' + e.message); }
+}
+function elegirObraReq() {
+  const el = document.getElementById('req-cc');
+  const v = el.value.trim();
+  // Si escribió «código · nombre» (algunos teléfonos insertan el texto completo), quedarse con el código
+  const cod = v.split(' · ')[0].toUpperCase();
+  const o = obrasVigentes.find(x => x.codigo === cod);
+  if (o) { el.value = o.codigo; document.getElementById('req-obra').value = o.nombre; }
+  else document.getElementById('req-obra').value = '';
+}
 
 async function cargarRequisiciones() {
   const res = await callBackend('listarRequisiciones', {});
