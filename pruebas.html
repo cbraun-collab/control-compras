@@ -655,6 +655,14 @@
     </section>
 
     <section id="view-seguimiento" class="view hidden">
+      <div class="card" style="border-left:4px solid #c0392b">
+        <h3>🗑 Eliminar una prueba</h3>
+        <p style="font-size:12px;color:#4A6068;margin:0 0 6px">Escribe el N° de un documento de cualquier etapa: requisición (REQ-…), OC (OC-…), recepción (REC-…), entrega (EGR-…), préstamo (PRE-… / CES-…) o factura (FAC-…). Se elimina con toda su cadena (requisición, OC, recepciones, entregas, reservas, movimientos de bodega y facturas asignadas) y deja de aparecer en la app. Antes te muestra qué se va a eliminar. Queda un respaldo en la pestaña ELIMINADOS. Solo Luis, Carlos o Claudia.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="elim-doc" placeholder="Ej: REQ-0012" style="flex:1;min-width:180px;margin:0" autocomplete="off">
+          <button onclick="eliminarDocumentoUI('', document.getElementById('elim-doc').value, this)" style="background:#c0392b">Eliminar</button>
+        </div>
+      </div>
       <div class="card">
         <h3>Requisiciones</h3>
         <button class="secondary" onclick="cargarRequisiciones()">Actualizar</button>
@@ -1809,6 +1817,41 @@ function badgeCriticidad(c) {
 }
 
 let requisicionesActuales = []; // cache para poder filtrar sin volver a pedir al backend
+
+/* Eliminar una prueba en cualquier etapa, con toda su cadena (backend eliminarCadena, 02-12-2026) */
+async function eliminarDocumentoUI(tipo, numero, btn) {
+  const doc = String(numero || '').trim().toUpperCase();
+  if (!doc) { toast('Escribe el N° del documento.'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const v = await callBackend('eliminarCadena', { documento: doc, usuario: currentUser, soloVer: true });
+    if (!v.ok) { toast(v.error); return; }
+    const c = v.cadena;
+    const detalle = 'Se eliminará ' + doc + ' con toda su cadena:
+
+' +
+      (c.requisiciones.length ? '• Requisiciones: ' + c.requisiciones.join(', ') + '
+' : '') +
+      (c.oc.length ? '• OC: ' + c.oc.join(', ') + '
+' : '') +
+      (c.facturas.length ? '• Facturas: ' + c.facturas.join(', ') + '
+' : '') +
+      '
+Filas por pestaña: ' + v.resumen.map(r => r.pestana + ' ' + r.filas).join(' · ') +
+      '
+
+Dejará de aparecer en la app (queda respaldo en ELIMINADOS). ¿Continuar?';
+    if (!confirm(detalle)) return;
+    const motivo = prompt('Motivo (ej. «prueba»):', 'prueba');
+    if (!motivo) return;
+    const r = await callBackend('eliminarCadena', { documento: doc, usuario: currentUser, motivo: motivo });
+    if (!r.ok) { toast(r.error); return; }
+    toast(doc + ' eliminado (' + r.filas + ' filas).');
+    const el = document.getElementById('elim-doc'); if (el) el.value = '';
+    cargarRequisiciones(); try { cargarOC(); cargarReservas(); } catch (e) { }
+  } catch (e) { toast('Error: ' + e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
 
 /* Obras vigentes (adjudicadas sin terminar, del flujo FOR-COM-013): se elige por código. */
 let obrasVigentes = [];
