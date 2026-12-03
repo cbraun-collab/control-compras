@@ -588,7 +588,7 @@
 
     <section id="view-admoc" class="view hidden">
       <div class="card">
-        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Revisa las OC de Defontana: <b>sin factura</b>, <b>sin recepción</b>, con <b>diferencia de monto</b> y <b>abiertas</b> hace mucho. Si agregas el <b>Registro de Compras del SII</b>, también lista las facturas que no están ligadas a ninguna OC y propone la OC que calza por RUT y monto. Los archivos se leen en este computador y no se suben.</p>
+        <p style="font-size:12px;color:#6B7280;margin:0 0 8px">Revisa las OC de Defontana: <b>sin factura</b>, <b>sin recepción</b>, con <b>diferencia de monto</b> y <b>abiertas</b> hace mucho. Si agregas el <b>Registro de Compras del SII</b>, también lista las facturas que no están ligadas a ninguna OC y propone la OC que calza por RUT y monto. Además trae de Control Compras las <b>devoluciones a proveedor que esperan nota de crédito</b> y dice si esa nota ya llegó al SII. Los archivos se leen en este computador y no se suben.</p>
         <ol style="font-size:12px;margin:0 0 8px;padding-left:18px">
           <li>Defontana → Compras → Informes de OC → <b>Exportación de datos OC</b> (Excel).</li>
           <li>Opcional: SII → Registro de Compras y Ventas → Compras → mes → <b>Descargar detalles</b> (CSV).</li>
@@ -2594,7 +2594,7 @@ async function guardarCreditoUI(btn) {
   } finally { btn.disabled = false; }
 }
 const ADM_PEND = {
-  oc: ['Reporte de OC (semanal)', 'Facturas sin OC · OC sin factura después de 15 días · OC sin recepción · diferencias de monto factura vs. OC (más de 2% o $10.000) · OC abiertas hace más de 30 días.', 'Necesita: facturas del SII (export del RCV o de Defontana) en la carpeta ENTRADA.'],
+  oc: ['Reporte de OC (semanal)', 'Facturas sin OC · OC sin factura después de 15 días · OC sin recepción · diferencias de monto factura vs. OC (más de 2% o $10.000) · OC abiertas hace más de 30 días · devoluciones a proveedor que esperan nota de crédito.', 'Necesita: facturas del SII (export del RCV o de Defontana) en la carpeta ENTRADA.'],
   conc: ['Conciliación bancaria (mensual)', 'Cruza la cartola de cada banco, los pagos y cobros del sistema y el libro mayor de Defontana (1110102002 Santander, 1110102004 BCI, 1110102005 Itaú) por monto, fecha ±3 días y RUT o glosa. Lista lo que está en el banco y no en Defontana, y al revés.', 'Necesita: cartolas de BCI e Itaú (la de Santander ya se sabe leer).'],
   pre: ['Pre-balance', 'Lee el Balance General de Defontana, lo agrupa con MAPA_CUENTAS_BALANCE.xlsx en las notas del contador (3 a 19) y lo compara con el último balance oficial. El primero (enero a noviembre 2026) ya está en BALANCES SISTEMA/03.', 'Se conecta en la siguiente etapa.'],
   cierre: ['Cierre mensual', 'Un botón que toma cartolas, balance y libro mayor del mes desde ENTRADA y deja en SALIDA: traspasos de bodega por obra, rendiciones, conciliación, pre-balance y lista de diferencias. Nada se sube solo a Defontana ni al banco.', 'Se construye después de que Claudia valide el manual.']
@@ -3087,12 +3087,27 @@ var REPOC = (function () {
     }
     return null;
   }
-  return { leerOCDefontana: leerOCDefontana, leerRCV: leerRCV, reporte: reporte, monto: monto };
+  // Devoluciones a proveedor que esperan nota de crédito (Control Compras) cruzadas con las NC que ya
+  // aparecen en el Registro de Compras del SII o ligadas a una OC en Defontana (mismo RUT, monto ±2% o $10.000).
+  function cruzarDevoluciones(devs, rcv, ocs, hoy) {
+    var ncs = [];
+    (rcv || []).forEach(function (f) { if (f.neto < 0) ncs.push({ origen: 'SII', rut: f.rut, folio: f.folio, fecha: f.fecha, monto: -f.neto }); });
+    (ocs || []).forEach(function (o) { o.facturas.forEach(function (f) { if (/^NC/.test(N(f.tipo))) ncs.push({ origen: 'Defontana ' + o.oc, rut: o.rut, folio: String(f.folio).replace(/^0+/, ''), fecha: f.fecha, monto: Math.abs(f.monto) }); }); });
+    var usadas = {};
+    return devs.map(function (d) {
+      var fd = fecha(d.fecha), r = rut(d.rut), m = Number(d.monto) || 0;
+      var nc = ncs.filter(function (n) { return n.rut === r && !usadas[n.origen.slice(0, 3) + n.folio] && Math.abs(n.monto - m) <= tol(m) && (!fd || !n.fecha || n.fecha >= sumar(fd, -5)); })
+        .sort(function (a, b) { return Math.abs(a.monto - m) - Math.abs(b.monto - m); })[0];
+      if (nc) usadas[nc.origen.slice(0, 3) + nc.folio] = 1;
+      return { dev: d, fecha: fd, dias: fd ? dias(fd, hoy) : null, nc: nc || null };
+    });
+  }
+  return { leerOCDefontana: leerOCDefontana, leerRCV: leerRCV, reporte: reporte, monto: monto, cruzarDevoluciones: cruzarDevoluciones };
 })();
 
 /* ---------------- Reporte de OC (30-11-2026) ----------------
    Lee aquí (sin subirlos) el «Informe General OC» de Defontana y, si está, el Registro de Compras del SII. */
-let repOC = { ocs: null, rcv: null, res: null };
+let repOC = { ocs: null, rcv: null, res: null, devs: null, devsError: '' };
 async function repOCArchivos(input) {
   const out = [];
   for (const f of input.files) {
@@ -3115,13 +3130,20 @@ async function repOCArchivos(input) {
   input.value = '';
   document.getElementById('roArchivos').innerHTML = out.join('<br>');
 }
-function generarReporteOC() {
+async function generarReporteOC() {
   if (!repOC.ocs) { toast('Agrega el «Informe General OC» de Defontana.'); return; }
   const desde = fechaAnalisisUI(document.getElementById('roDesde').value) || '2000-01-01';
   const hoy = new Date().toISOString().slice(0, 10);
   const ocs = repOC.ocs.filter(o => o.fecha >= desde);
   const rcv = repOC.rcv ? repOC.rcv.filter(f => !f.fecha || f.fecha >= desde) : null;
   repOC.res = REPOC.reporte(ocs, rcv, hoy);
+  // Devoluciones a proveedor que esperan nota de crédito (Control Compras → DEVOLUCIONES_PROVEEDOR)
+  repOC.devs = null; repOC.devsError = '';
+  try {
+    const d = await callBackend('listarDevolucionesProveedor', { soloPendientes: true });
+    if (d.ok) repOC.devs = REPOC.cruzarDevoluciones((d.data || []).filter(x => x.estado === 'ESPERA NOTA DE CREDITO'), repOC.rcv, repOC.ocs, hoy);
+    else repOC.devsError = d.error || 'sin respuesta';
+  } catch (e) { repOC.devsError = e.message; }
   dibujarReporteOC();
 }
 function fechaAnalisisUI(s) { const m = String(s || '').trim().match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : ''; }
@@ -3136,6 +3158,8 @@ function dibujarReporteOC() {
   const kp = [['OC en el período', r.totalOC], ['Sin factura (+15 días)', r.sinFactura.length, sum(r.sinFactura, o => o.neto)], ['Sin recepción (+15 días)', r.sinRecepcion.length, sum(r.sinRecepcion, o => o.neto)],
     ['Diferencia factura vs. OC', r.diferencias.length], ['Abiertas (+30 días)', r.abiertas.length, sum(r.abiertas, o => o.neto)]];
   if (repOC.rcv) kp.push(['Facturas SII sin OC', r.facturasSinOC.length, sum(r.facturasSinOC, x => x.factura.neto)]);
+  const devs = repOC.devs || [];
+  if (repOC.devs) kp.push(['Devoluciones esperando nota de crédito', devs.length, sum(devs, x => Number(x.dev.monto) || 0)]);
   let html = '<div class="card"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">' + kp.map(k => '<div style="border-left:4px solid #003B49;padding:4px 8px;background:#F9FAFB"><div style="font-size:11px;color:#6B7280">' + k[0] + '</div><div style="font-size:18px;font-weight:700">' + k[1] + '</div>' + (k[2] != null ? '<div style="font-size:11px;color:#6B7280">' + fmt$(k[2]) + ' neto</div>' : '') + '</div>').join('') + '</div>' +
     '<p style="font-size:12px;color:#6B7280;margin:8px 0 0">Al ' + fDMA(r.hoy) + '. «Sin factura» = la OC no tiene factura asociada en Defontana. Si la factura se contabilizó directo a costo de obra sin ligarla a la OC, aparece aquí y además puede estar contada dos veces (ver CORRECCIONES_COSTO_OBRA_2026).</p></div>';
   if (repOC.rcv) {
@@ -3145,6 +3169,18 @@ function dibujarReporteOC() {
     html += tabla('Facturas del SII sin OC', 'No calzan con ninguna OC abierta del mismo proveedor. Si el proveedor nunca usa OC (telefonía, servicios básicos, seguros) es normal; si es un proveedor de materiales, falta la OC.', r.facturasSinOC.slice().sort((a, b) => b.factura.neto - a.factura.neto),
       ['Factura', 'Fecha', 'Proveedor', 'RUT', 'Neto', '¿Proveedor usa OC?'],
       x => '<td>' + escA(x.factura.tipo + ' ' + x.factura.folio) + '</td><td>' + fDMA(x.factura.fecha) + '</td><td>' + escA(x.factura.proveedor) + '</td><td>' + escA(x.factura.rut) + '</td>' + tdR(x.factura.neto) + '<td>' + (x.proveedorConOC ? '<b style="color:#B91C1C">Sí: falta la OC</b>' : 'No (normal)') + '</td>', sum(r.facturasSinOC, x => x.factura.neto));
+  }
+  if (repOC.devs) {
+    const conNC = devs.filter(x => x.nc).length;
+    html += tabla('Devoluciones a proveedor esperando nota de crédito', 'Material devuelto al proveedor (Recepción → Devolución a proveedor) cuya nota de crédito aún no se anota. ' +
+      (repOC.rcv ? 'Se busca en el Registro de Compras del SII y en las OC de Defontana una nota de crédito del mismo proveedor por el mismo monto: <b>' + conNC + '</b> ya llegaron; anótalas en Recepción → «Devoluciones en espera».' : 'Agrega el Registro de Compras del SII para ver si la nota de crédito ya llegó.') + ' Las que no han llegado se cobran al proveedor.',
+      devs.slice().sort((a, b) => (b.dias || 0) - (a.dias || 0)),
+      ['Devolución', 'Fecha', 'Días', 'Proveedor', 'OC', 'Requisición', 'Obra', 'Material', 'Monto', 'Factura que corrige', 'Nota de crédito encontrada'],
+      x => '<td>' + escA(x.dev.id) + '</td><td style="white-space:nowrap">' + escA(x.dev.fecha) + '</td><td style="text-align:right' + (x.dias > 30 ? ';color:#B91C1C;font-weight:700' : '') + '">' + (x.dias ?? '') + '</td><td>' + escA(x.dev.proveedor) + '</td><td>' + escA(x.dev.nOC) + '</td><td>' + escA(x.dev.nReq) + '</td><td style="font-size:11px">' + escA(x.dev.centroCosto) + '</td><td style="font-size:11px">' + escA(x.dev.descripcion) + ' × ' + escA(x.dev.cantidad) + ' ' + escA(x.dev.unidad) + '</td>' + tdR(x.dev.monto) +
+        '<td>' + escA(x.dev.folioFactura || (x.dev.facturasPosibles || []).map(f => f.folio).join(', ') || '—') + '</td><td>' + (x.nc ? '<b style="color:#047857">NC ' + escA(x.nc.folio) + '</b> (' + escA(x.nc.origen) + ', ' + fDMA(x.nc.fecha) + ', ' + fmt$(x.nc.monto) + ')' : 'No ha llegado') + '</td>',
+      sum(devs, x => Number(x.dev.monto) || 0));
+  } else if (repOC.devsError) {
+    html += '<div class="card" style="font-size:12px;color:#B91C1C">No se pudieron leer las devoluciones a proveedor de Control Compras: ' + escA(repOC.devsError) + '</div>';
   }
   html += tabla('OC sin factura (más de 15 días)', 'OC emitidas sin factura asociada. Pedir la factura al proveedor o ligarla en Defontana.', r.sinFactura, cabOC, filaOC, sum(r.sinFactura, o => o.neto));
   html += tabla('OC sin recepción (más de 15 días)', 'Aprobadas y sin nada recibido. Confirmar con bodega o el proveedor; si ya no van, anularlas.', r.sinRecepcion, cabOC, filaOC, sum(r.sinRecepcion, o => o.neto));
@@ -3165,6 +3201,9 @@ function descargarReporteOCExcel() {
   hoja('OC sin recepcion', [cab].concat(r.sinRecepcion.map(fila)));
   hoja('Diferencias', [cab.concat(['Diferencia'])].concat(r.diferencias.map(o => fila(o).concat([o.facturado - o.neto]))));
   hoja('OC abiertas', [cab].concat(r.abiertas.map(fila)));
+  if (repOC.devs) hoja('Devoluciones espera NC', [['Devolución', 'Fecha', 'Días', 'Proveedor', 'RUT', 'OC', 'Requisición', 'Centro de costo', 'Código', 'Material', 'Cantidad', 'Unidad', 'Monto', 'Motivo', 'Factura que corrige', 'NC encontrada', 'Origen NC', 'Fecha NC', 'Monto NC']]
+    .concat(repOC.devs.map(x => [x.dev.id, x.dev.fecha, x.dias, x.dev.proveedor, x.dev.rut, x.dev.nOC, x.dev.nReq, x.dev.centroCosto, x.dev.codigo, x.dev.descripcion, x.dev.cantidad, x.dev.unidad, Number(x.dev.monto) || 0, x.dev.motivo,
+      x.dev.folioFactura || (x.dev.facturasPosibles || []).map(f => f.folio).join(', '), x.nc ? x.nc.folio : '', x.nc ? x.nc.origen : '', x.nc ? fDMA(x.nc.fecha) : '', x.nc ? x.nc.monto : ''])));
   XLSX.writeFile(wb, 'Reporte_OC_' + r.hoy + '.xlsx');
 }
 
