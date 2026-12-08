@@ -452,6 +452,18 @@
         </div>
         <div id="cu-resultado" style="margin-top:10px;"></div>
       </div>
+      <div class="card">
+        <h3>Cuadre de bodega del mes</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Por artículo: stock inicial + ingresos (recepciones y devoluciones desde obra) − salidas
+          (entregas en obra y devoluciones a proveedor) = stock final, y la diferencia con el conteo si se cerró uno en el mes.
+          Solo aparecen los artículos con movimientos, diferencias o alertas; los totales valorizados incluyen toda la bodega.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+          <label style="font-size:11px;margin:0">Mes<input id="cb-mes" type="month" style="margin:0"></label>
+          <button class="primary" onclick="cargarCuadreBodega()" style="width:auto; margin:0;">Generar</button>
+          <button class="secondary" onclick="descargarCuadreBodegaExcel()" style="width:auto; margin:0;">Descargar Excel</button>
+        </div>
+        <div id="cb-resultado" style="margin-top:10px;"></div>
+      </div>
     </section>
 
     <!-- ===================== VISTA: PRECIOS (negociación) ===================== -->
@@ -854,7 +866,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -2455,6 +2467,41 @@ function descargarCuadreExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Centro', 'Obra', 'Líneas', 'Comprado (OC)', 'Recibido', 'Entregado', 'Facturado', 'Alertas']]
     .concat(cuadreRes.porObra.map(o => [o.centro, o.obra, o.lineas, o.montoOC, o.montoRecibido, o.montoEntregado, o.montoFacturado, o.alertas]))), 'Por obra');
   XLSX.writeFile(wb, 'Cuadre_compras_' + cuadreRes.generado.slice(0, 10) + '.xlsx');
+}
+
+let cuadreBodRes = null;
+async function cargarCuadreBodega() {
+  const caja = document.getElementById('cb-resultado');
+  const inp = document.getElementById('cb-mes');
+  if (!inp.value) { const h = new Date(); inp.value = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0'); }
+  caja.innerHTML = '<p style="color:#888;font-size:12px">Generando…</p>';
+  const res = await callBackend('cuadreBodegaMes', { mes: inp.value });
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  if (!res.ok) { caja.innerHTML = '<p style="color:#c0392b">' + esc(res.error) + '</p>'; return; }
+  cuadreBodRes = res;
+  const t = res.totales, n = v => v === null || v === undefined ? '' : v;
+  caja.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">
+      ${[['Stock inicial', t.inicial], ['+ Ingresos', t.ingresos], ['− Salidas', t.salidas], ['Diferencia de conteo', t.difConteo], ['= Stock final', t.final]]
+        .map(([k, v]) => `<div style="border:1px solid #FBC3AE;border-radius:8px;padding:6px 10px;background:#fff"><div style="color:#777">${k}</div><b>${pesosCL(v)}</b></div>`).join('')}</div>
+    <p style="font-size:11px;color:#777;margin:0 0 6px">Último cierre de conteo: ${esc(res.corteConteo || 'sin fecha (se usa el stock antes de todo movimiento)')}${res.conteoEnMes ? ' · <b>cae en este mes</b>' : ''}.
+      Ingresos a precio de OC: ${pesosCL(res.valorIngresosOC)}. Valores a valor unitario de Inventario o último precio de OC.${res.sinFecha ? ' · ' + res.sinFecha + ' movimientos sin fecha no se cuentan.' : ''}
+      Las salidas de EPP aún no se registran como movimiento y no aparecen.</p>
+    <div style="overflow-x:auto"><table style="font-size:11px"><thead><tr><th>Código</th><th>Descripción</th><th>Inicial</th><th>+ Recepción</th><th>+ Dev. obra</th>
+      <th>− Entregas</th><th>− Dev. proveedor</th><th>Conteo</th><th>Dif. conteo</th><th>Final</th><th>Dañado</th><th>Alertas</th></tr></thead>
+      <tbody>${res.filas.map(f => `<tr><td>${esc(f.codigo)}</td><td>${esc(f.descripcion)} <span style="color:#888">${esc(f.unidad)}</span></td><td>${f.inicial}</td>
+        <td>${f.recepciones}</td><td>${f.devObra}</td><td>${f.entregas}</td><td>${f.devProv}</td><td>${n(f.conteo)}</td>
+        <td style="${f.difConteo ? 'color:#c0392b;font-weight:bold' : ''}">${n(f.difConteo)}</td><td><b>${f.final}</b></td><td>${f.danado || ''}</td>
+        <td style="color:#c0392b">${f.alertas.map(esc).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="12" style="color:#888">Sin movimientos en el mes.</td></tr>'}</tbody></table></div>`;
+}
+function descargarCuadreBodegaExcel() {
+  if (!cuadreBodRes) { toast('Primero presiona Generar.'); return; }
+  const r = cuadreBodRes, t = r.totales, wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Mes', 'Último cierre de conteo', 'Stock inicial $', 'Ingresos $', 'Salidas $', 'Diferencia conteo $', 'Stock final $'],
+    [r.mes, r.corteConteo, t.inicial, t.ingresos, t.salidas, t.difConteo, t.final]]), 'Resumen');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Código', 'Descripción', 'Unidad', 'Inicial', 'Recepción', 'Dev. obra', 'Entregas', 'Dev. proveedor', 'Conteo',
+    'Dif. conteo', 'Final', 'Dañado', 'Valor unitario', 'Alertas']].concat(r.filas.map(f => [f.codigo, f.descripcion, f.unidad, f.inicial, f.recepciones, f.devObra,
+    f.entregas, f.devProv, f.conteo, f.difConteo, f.final, f.danado, f.valorUnitario, f.alertas.join(' | ')]))), 'Artículos');
+  XLSX.writeFile(wb, 'Cuadre_bodega_' + r.mes + '.xlsx');
 }
 
 /* ---------------- Entrega en obra con firma (24-11-2026) ---------------- */
