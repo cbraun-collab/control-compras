@@ -823,6 +823,17 @@ async function llamarBackendPost(action, payload) {
 }
 
 async function callBackend(action, payload) {
+  // Seguridad (08-12-2026): toda llamada lleva el token de Google; el servidor lo verifica y exige
+  // cuenta @senercom.cl. Si responde «ACCESO: …» (sesión vencida), se ofrece volver a entrar.
+  payload = Object.assign({}, payload || {}, { token: window.tokenGoogle || '' });
+  const r = await callBackendSinControl(action, payload);
+  if (r && r.ok === false && /^ACCESO:/.test(String(r.error || ''))) {
+    avisoSesion(String(r.error).replace(/^ACCESO:\s*/, ''));
+    r.error = String(r.error).replace(/^ACCESO:\s*/, '');
+  }
+  return r;
+}
+async function callBackendSinControl(action, payload) {
   if (ACCIONES_POST.has(action)) return llamarBackendPost(action, payload); // escribe: sin reintento
   const intentos = ACCIONES_LECTURA.has(action) ? 3 : 1;
   let ultimoError;
@@ -863,6 +874,24 @@ function llamarBackendUnaVez(action, payload) {
   });
 }
 
+/* ---------------- Sesión vencida: aviso con botón para renovar (el token de Google dura 1 hora) ---------------- */
+let clienteToken = null, timerSesion = null;
+function avisoSesion(msg) {
+  let b = document.getElementById('avisoSesion');
+  if (!b) {
+    b = document.createElement('div'); b.id = 'avisoSesion';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100001;background:#B91C1C;color:#fff;padding:10px 16px;font-size:14px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap';
+    document.body.appendChild(b);
+  }
+  b.innerHTML = '<span></span><button type="button" style="background:#fff;color:#B91C1C;border:0;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer">Renovar sesión</button>';
+  b.querySelector('span').textContent = (msg || 'Tu sesión está por vencer.') + ' Lo que no se guardó sigue en pantalla: renueva y vuelve a presionar el botón.';
+  b.querySelector('button').onclick = () => { if (clienteToken) clienteToken.requestAccessToken({ prompt: '' }); else iniciarSesion(); };
+}
+function programarAvisoSesion(segundos) {
+  clearTimeout(timerSesion);
+  timerSesion = setTimeout(() => avisoSesion('Tu sesión vence en 5 minutos.'), Math.max(60, (Number(segundos) || 3600) - 300) * 1000);
+}
+
 /* ---------------- Login OAuth (Google Identity Services) ---------------- */
 function iniciarSesion() {
   if (CLIENT_ID === 'TU_GOOGLE_CLIENT_ID_AQUI') {
@@ -874,10 +903,15 @@ function iniciarSesion() {
     scope: 'email profile',
     callback: (resp) => {
       if (resp.error) { toast('Error de inicio de sesión'); return; }
+      const renovacion = !!currentUser;
       window.tokenGoogle = resp.access_token;
+      programarAvisoSesion(resp.expires_in);
+      document.getElementById('avisoSesion')?.remove();
+      if (renovacion) { toast('Sesión renovada.'); return; }
       obtenerPerfil(resp.access_token);
     }
   });
+  clienteToken = client;
   client.requestAccessToken();
 }
 
