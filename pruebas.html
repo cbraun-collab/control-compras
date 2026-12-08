@@ -144,6 +144,7 @@
     <div class="grupo"><span class="ic">📊</span>Gestión</div>
     <button class="tab" data-view="seguimiento" data-modulo="Gestión">Panel de control</button>
     <button class="tab" data-view="trazabilidad" data-modulo="Gestión">Trazabilidad</button>
+    <button class="tab" data-view="cuadre" data-modulo="Gestión">Informe de cuadre</button>
     <button class="tab" data-view="precios" data-modulo="Gestión">Historial de precios</button>
     <button class="tab" data-view="analisis" data-modulo="Gestión">Análisis de compras</button>
     <div class="grupo"><span class="ic">⚙️</span>Configuración</div>
@@ -427,6 +428,29 @@
           <button class="primary" onclick="buscarTrazabilidad()" style="width:auto; margin:0;">Buscar</button>
         </div>
         <div id="tz-resultado" style="margin-top:10px;"></div>
+      </div>
+    </section>
+
+    <!-- ===================== VISTA: INFORME DE CUADRE (08-12-2026) ===================== -->
+    <section id="view-cuadre" class="view hidden">
+      <div class="card">
+        <h3>Informe de cuadre: pedido → compra → llegada → entrega → factura</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Todas las líneas de requisición en una tabla, con lo pendiente de cada etapa y las alertas.
+          Abajo, el resumen por centro de costo (costo por obra). Es un paso del cierre mensual: filtra el período y descarga el Excel.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+          <label style="font-size:11px;margin:0">Obra o centro<input id="cu-obra" style="margin:0;max-width:170px"></label>
+          <label style="font-size:11px;margin:0">Proveedor<input id="cu-prov" style="margin:0;max-width:150px"></label>
+          <label style="font-size:11px;margin:0">Desde<input id="cu-desde" type="date" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Hasta<input id="cu-hasta" type="date" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Estado<select id="cu-estado" style="margin:0"><option value="">Todos</option>
+            <option>PEDIDA</option><option>EN OC</option><option>RECIBIDA PARCIAL</option><option>RECIBIDA</option><option>FACTURADA</option>
+            <option>CUBIERTA CON STOCK</option><option>ENTREGA PARCIAL</option><option>ENTREGADA</option><option>ANULADA</option></select></label>
+          <label style="font-size:11px;margin:0">Días OC sin recepción<input id="cu-dias" type="number" value="15" min="1" style="margin:0;max-width:70px"></label>
+          <label style="font-size:11px;margin:0;display:flex;gap:4px;align-items:center"><input id="cu-solo-alertas" type="checkbox" style="width:auto;margin:0">Solo con alertas</label>
+          <button class="primary" onclick="cargarCuadre()" style="width:auto; margin:0;">Generar</button>
+          <button class="secondary" onclick="descargarCuadreExcel()" style="width:auto; margin:0;">Descargar Excel</button>
+        </div>
+        <div id="cu-resultado" style="margin-top:10px;"></div>
       </div>
     </section>
 
@@ -830,7 +854,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -2383,6 +2407,54 @@ function lineaTrazabilidadHTML(l, esc) {
       <span><b>${esc(l.codigo)}</b> ${esc(l.descripcion)}</span>
       <span>${barra}<span style="color:${color};font-weight:bold;margin-left:4px">${esc(l.estado)}</span></span></summary>
     <div style="margin:6px 0 0 8px;line-height:1.6">${det.join('<br>')}</div></details>`;
+}
+
+/* ---------------- Informe de cuadre (08-12-2026) ---------------- */
+const CUADRE_ALERTAS = { sobrecompra: 'Se compró más de lo pedido', oc_sin_recepcion: 'OC sin recepción', parado_bodega: 'Recibido y no entregado',
+  sobreentrega: 'Entregado más de lo recibido', factura_cantidad: 'Factura ≠ recepción (cantidad)', factura_precio: 'Factura ≠ OC (precio)',
+  sin_factura: 'Recibido y sin factura', req_entregada_incompleta: 'REQ «Entregada» incompleta' };
+let cuadreRes = null;
+async function cargarCuadre() {
+  const caja = document.getElementById('cu-resultado');
+  const v = id => document.getElementById(id).value;
+  caja.innerHTML = '<p style="color:#888;font-size:12px">Generando…</p>';
+  const res = await callBackend('informeCuadre', { obra: v('cu-obra'), proveedor: v('cu-prov'), desde: v('cu-desde'), hasta: v('cu-hasta'),
+    estado: v('cu-estado'), diasSinRecepcion: v('cu-dias') });
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  if (!res.ok) { caja.innerHTML = '<p style="color:#c0392b">' + esc(res.error) + '</p>'; return; }
+  cuadreRes = res;
+  const soloAl = document.getElementById('cu-solo-alertas').checked;
+  const filas = soloAl ? res.filas.filter(f => f.alertas.length) : res.filas;
+  const chips = Object.keys(res.conteoAlertas).map(k => `<span style="display:inline-block;background:#FDE3D8;border:1px solid #CF4520;border-radius:12px;padding:2px 8px;margin:2px;font-size:11px">${esc(CUADRE_ALERTAS[k] || k)}: <b>${res.conteoAlertas[k]}</b></span>`).join('');
+  const pend = n => n ? `<b style="color:#d35400">${n}</b>` : '<span style="color:#aaa">0</span>';
+  caja.innerHTML = `<p style="font-size:12px;color:#555">${res.filas.length} líneas · generado ${esc(res.generado)}</p>
+    <div style="margin-bottom:8px">${chips || '<span style="font-size:12px;color:#27ae60">Sin alertas.</span>'}</div>
+    <div style="overflow-x:auto"><table style="font-size:11px">
+      <thead><tr><th>REQ</th><th>Obra / centro</th><th>Código</th><th>Descripción</th><th>Pedido</th><th>Stock</th><th>OC</th><th>Recibido</th><th>Entregado</th><th>Facturado</th>
+        <th>Falta comprar</th><th>Falta recibir</th><th>Falta entregar</th><th>Falta facturar</th><th>Estado</th><th>Alertas</th></tr></thead>
+      <tbody>${filas.map(f => `<tr><td>${esc(f.nReq)}<br><span style="color:#888">${esc(f.fecha)}</span></td><td>${esc(f.obra)}<br><span style="color:#888">${esc(f.centro)}</span></td>
+        <td>${esc(f.codigo)}</td><td>${esc(f.descripcion)}${f.ocs ? '<br><span style="color:#888">' + esc(f.ocs) + ' · ' + esc(f.proveedor) + '</span>' : ''}</td>
+        <td>${f.pedida}</td><td>${f.cubierta}</td><td>${f.comprada}</td><td>${f.recibida}${f.devuelta ? ' (−' + f.devuelta + ')' : ''}</td><td>${f.entregada}</td><td>${f.facturada}</td>
+        <td>${pend(f.pendCompra)}</td><td>${pend(f.pendRecepcion)}</td><td>${pend(f.pendEntrega)}</td><td>${pend(f.pendFactura)}</td>
+        <td style="color:${COLOR_ESTADO_LINEA[f.estado] || '#555'};font-weight:bold">${esc(f.estado)}</td>
+        <td style="color:#c0392b">${f.alertas.map(a => esc(a.txt)).join('<br>')}</td></tr>`).join('')}</tbody></table></div>
+    <h4 style="margin:14px 0 4px">Cuadre por obra (centro de costo)</h4>
+    <div style="overflow-x:auto"><table style="font-size:12px"><thead><tr><th>Centro</th><th>Obra</th><th>Líneas</th><th>Comprado (OC)</th><th>Recibido</th><th>Entregado</th><th>Facturado</th><th>Alertas</th></tr></thead>
+      <tbody>${res.porObra.map(o => `<tr><td>${esc(o.centro)}</td><td>${esc(o.obra)}</td><td>${o.lineas}</td><td>${pesosCL(o.montoOC)}</td><td>${pesosCL(o.montoRecibido)}</td>
+        <td>${pesosCL(o.montoEntregado)}</td><td>${pesosCL(o.montoFacturado)}</td><td>${o.alertas}</td></tr>`).join('')}</tbody></table></div>
+    <p style="font-size:11px;color:#888">Montos recibido y entregado: cantidad × precio de la OC. Facturado: neto de las facturas menos notas de crédito por devolución.</p>`;
+}
+function descargarCuadreExcel() {
+  if (!cuadreRes) { toast('Primero presiona Generar.'); return; }
+  const wb = XLSX.utils.book_new();
+  const cab = ['REQ', 'Fecha', 'Obra', 'Centro', 'Código', 'Descripción', 'Unidad', 'OC', 'Proveedor', 'Pedido', 'Stock', 'A comprar', 'Comprado', 'Recibido', 'Devuelto',
+    'Entregado', 'Facturado', 'Falta comprar', 'Falta recibir', 'Falta entregar', 'Falta facturar', 'Monto OC', 'Monto recibido', 'Monto entregado', 'Monto facturado', 'Estado', 'Alertas'];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cab].concat(cuadreRes.filas.map(f => [f.nReq, f.fecha, f.obra, f.centro, f.codigo, f.descripcion, f.unidad, f.ocs, f.proveedor,
+    f.pedida, f.cubierta, f.aComprar, f.comprada, f.recibida, f.devuelta, f.entregada, f.facturada, f.pendCompra, f.pendRecepcion, f.pendEntrega, f.pendFactura,
+    f.montoOC, f.montoRecibido, f.montoEntregado, f.montoFacturado, f.estado, f.alertas.map(a => a.txt).join(' | ')]))), 'Líneas');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Centro', 'Obra', 'Líneas', 'Comprado (OC)', 'Recibido', 'Entregado', 'Facturado', 'Alertas']]
+    .concat(cuadreRes.porObra.map(o => [o.centro, o.obra, o.lineas, o.montoOC, o.montoRecibido, o.montoEntregado, o.montoFacturado, o.alertas]))), 'Por obra');
+  XLSX.writeFile(wb, 'Cuadre_compras_' + cuadreRes.generado.slice(0, 10) + '.xlsx');
 }
 
 /* ---------------- Entrega en obra con firma (24-11-2026) ---------------- */
