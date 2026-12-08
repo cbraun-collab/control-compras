@@ -79,6 +79,17 @@
   #admEsc .on{background:#CF4520;color:#fff;border-color:#CF4520}
   #view-admflujo canvas,#view-admrend canvas{max-height:280px}
 </style>
+<style>
+  .pie-lpdp{background:#fff;color:#6B7280;border-top:1px solid #E5E7EB;font-size:10.5px;text-align:center;padding:10px 16px 14px;line-height:1.5;}
+  #lpdp-banner{display:none;position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.5);align-items:flex-end;justify-content:center;}
+  #lpdp-banner .lpdp-caja{background:#fff;width:100%;max-width:620px;border-radius:16px 16px 0 0;padding:20px 20px 26px;max-height:85vh;overflow-y:auto;box-shadow:0 -4px 24px rgba(0,0,0,.18);font-family:inherit;}
+  #lpdp-banner h3{margin:0 0 12px;font-size:15px;color:#003B49;}
+  #lpdp-banner p{font-size:12.5px;color:#1F2937;line-height:1.6;margin:0 0 12px;}
+  #lpdp-banner label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;background:#FDE3D8;border-radius:10px;padding:12px;margin-bottom:14px;font-size:13px;font-weight:600;color:#003B49;}
+  #lpdp-banner input{width:20px;height:20px;flex-shrink:0;accent-color:#CF4520;}
+  #lpdp-btn{width:100%;padding:13px;background:#CF4520;color:#fff;border:none;border-radius:22px;font-size:15px;font-weight:700;cursor:pointer;}
+  #lpdp-btn:disabled{background:#E5E7EB;color:#9CA3AF;cursor:not-allowed;}
+</style>
 </head>
 <body>
 
@@ -96,7 +107,7 @@
         <img src="logo.png" alt="SENERCOM" style="height:36px; width:auto; flex-shrink:0;">
       </div>
       <button id="menuBtn" aria-label="Menú" onclick="document.querySelector('nav').classList.toggle('abierto')">☰</button>
-      <h1>SENER<b>COM</b> · Compras <span style="font-size:11px;font-weight:400;color:#4A6068">PWA-ADQ-002</span></h1>
+      <h1>SENER<b>COM</b> · Compras <span style="font-size:11px;font-weight:400;color:#4A6068">PWA-ADQ-002 REV 0 · 03-12-2026</span></h1>
     </div>
     <span id="userBadge"></span>
   </header>
@@ -4246,5 +4257,23 @@ if ('serviceWorker' in navigator) {
 }
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+<!-- Protección de datos personales (Ley 19.628 mod. Ley 21.719, DOC-SGC-016), 08-12-2026 -->
+<div id="lpdp-banner" role="dialog" aria-modal="true" aria-labelledby="lpdp-titulo">
+  <div class="lpdp-caja">
+    <h3 id="lpdp-titulo">🔒 Protección de datos personales</h3>
+    <p>Senercom Ltda. trata los datos personales que se ingresan en esta aplicación (nombre y correo de quienes solicitan, cotizan, aprueban y reciben; datos de contacto de vendedores de proveedores; firmas y fotos de recepción y entrega) solo para gestionar las compras, la bodega y su trazabilidad hasta las obras. Se guardan en Google Drive de la empresa con acceso restringido y no se comparten con terceros ajenos a esa finalidad, salvo obligación legal.</p>
+    <p>Puede ejercer sus derechos de acceso, rectificación, supresión, oposición, portabilidad y bloqueo escribiendo a <strong>contacto@senercom.cl</strong>. El tratamiento se rige por la Ley N° 19.628, modificada por la Ley N° 21.719, y por la política DOC-SGC-016 de Senercom.</p>
+    <label><input type="checkbox" id="lpdp-check" onchange="document.getElementById('lpdp-btn').disabled=!this.checked"> Entiendo y acepto el tratamiento de los datos conforme a lo informado</label>
+    <button id="lpdp-btn" type="button" disabled onclick="aceptarLpdp()">Continuar</button>
+  </div>
+</div>
+<div class="pie-lpdp">Datos tratados conforme a la Ley N° 19.628, modificada por la Ley N° 21.719 · DOC-SGC-016 · contacto@senercom.cl</div>
+<script>
+  const LPDP_KEY = 'senercom_lpdp_compras_v1';
+  function aceptarLpdp() { try { localStorage.setItem(LPDP_KEY, '1'); } catch (e) {} document.getElementById('lpdp-banner').style.display = 'none'; }
+  function verificarLpdp() { try { if (!localStorage.getItem(LPDP_KEY)) document.getElementById('lpdp-banner').style.display = 'flex'; } catch (e) {} }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', verificarLpdp); else verificarLpdp();
+</script>
 </body>
 </html>
