@@ -141,6 +141,7 @@
     <div class="grupo"><span class="ic">📦</span>Inventario</div>
     <button class="tab" data-view="recepcion" data-modulo="Inventario">Parte de Entrada (Recepción)</button>
     <button class="tab" data-view="entrega" data-modulo="Inventario">Consumo Interno (Entrega)</button>
+    <button class="tab" data-view="guias" data-modulo="Inventario">Guías de despacho</button>
     <div class="grupo"><span class="ic">📊</span>Gestión</div>
     <button class="tab" data-view="seguimiento" data-modulo="Gestión">Panel de control</button>
     <button class="tab" data-view="trazabilidad" data-modulo="Gestión">Trazabilidad</button>
@@ -443,6 +444,34 @@
           <button class="primary" onclick="buscarTrazabilidad()" style="width:auto; margin:0;">Buscar</button>
         </div>
         <div id="tz-resultado" style="margin-top:10px;"></div>
+      </div>
+    </section>
+
+    <!-- ===================== VISTA: GUÍAS DE DESPACHO PARA DEFONTANA (09-12-2026) ===================== -->
+    <section id="view-guias" class="view hidden">
+      <div class="card">
+        <h3>Guías de despacho (traslado a obra, no constituye venta)</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Cada entrega en obra que sale en un vehículo lleva guía (Res. Ex. SII 144: chofer, patente,
+          destino y detalle). La app la prepara y <b>Defontana la emite</b> con sus folios: 1) crea la guía de la entrega, 2) marca las guías y
+          «Descargar Excel para Defontana», 3) en Defontana: Ventas → Guía de despacho → Guía masiva → Acciones → Carga masiva, valida y emite,
+          4) anota aquí el folio. El N° de entrega va como identificador único: subir dos veces el mismo archivo no duplica guías.</p>
+        <h4 style="margin:8px 0 4px">1. Entregas sin guía</h4>
+        <div id="gd-sin-guia" style="font-size:12px"></div>
+        <h4 style="margin:12px 0 4px">2 y 4. Guías</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          <button class="primary" style="width:auto;margin:0" onclick="descargarExcelGuias()">Descargar Excel para Defontana</button>
+          <button class="secondary" style="width:auto;margin:0" onclick="anularGuiasUI()">Anular marcadas</button>
+        </div>
+        <div id="gd-guias" style="font-size:12px"></div>
+      </div>
+      <div class="card">
+        <h3>Vehículos, choferes y destinos</h3>
+        <div id="gd-maestros" style="font-size:12px"></div>
+      </div>
+      <div class="card">
+        <h3>Configuración del encabezado de la guía</h3>
+        <p style="font-size:12px;color:#555;margin:0 0 6px">Valores fijos que pide la plantilla de Defontana. Los marcados CONFIRMAR o COMPLETAR se revisan con Claudia antes de la primera carga.</p>
+        <div id="gd-config" style="font-size:12px"></div>
       </div>
     </section>
 
@@ -881,7 +910,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarFacturasPorAsignar', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarFacturasPorAsignar', 'listarGuias', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -1048,6 +1077,7 @@ document.querySelectorAll('nav .tab').forEach(btn => {
     if (btn.dataset.view === 'entrega') {
       cargarParaEntrega(); cargarPrestamos();
     }
+    if (btn.dataset.view === 'guias') { cargarGuias(); }
     if (btn.dataset.view === 'facturas') {
       cargarFacturas(); cargarPagos(); siiPendientes();
     }
@@ -2437,6 +2467,95 @@ function lineaTrazabilidadHTML(l, esc) {
       <span><b>${esc(l.codigo)}</b> ${esc(l.descripcion)}</span>
       <span>${barra}<span style="color:${color};font-weight:bold;margin-left:4px">${esc(l.estado)}</span></span></summary>
     <div style="margin:6px 0 0 8px;line-height:1.6">${det.join('<br>')}</div></details>`;
+}
+
+/* ---------------- Guías de despacho para Defontana (09-12-2026) ---------------- */
+const GD_GRUPOS = {"0": "Encabezado (Obligatorio)", "12": "Análisis Cliente (Obligatorio Cuenta Cliente)", "16": "Información Genérica (Obligatoria)", "30": "Información de Referencia (Opcional)", "35": "Detalles del documento (Obligatorio)", "53": "Información Extra (Opcional)", "62": "Posición", "64": "Campos adicionales a la venta", "71": "Datos de Transporte"};
+const GD_COLUMNAS = ["Indice (NO FOLIO)", "Tipo de documento", "Fecha Emision", "Cliente", "Nombre Cliente", "Direccion", "Comuna", "Ciudad", "Giro", "Condicion Pago", "Local de venta", "Vendedor", "Cuenta Cliente", "Centro Negocios Cliente", "Clasificador 1 Cliente", "Clasificador 2 Cliente", "Moneda", "Tasa de cambio", "Numero Impuesto", "Codigo Impuesto", "Valor Impuesto", "Lista Precio", "Glosa General", "Es Guia de Traspaso", "Es Documento Traspaso", "Bodega Origen", "Bodega Destino", "Tipo de Despacho", "Tipo de Traslado", "Tipo de Transaccion", "Numero Doc Asoc", "Tipo Doc Asoc", "Folio Doc Asoc", "Fecha Doc Asoc", "Razón Doc Asoc", "Número Detalle", "Tipo Producto", "CodigoProducto", "Cantidad", "Precio Unitario", "Unidad de Medida", "Es Exento", "Tipo Descuento", "Valor Descuento", "Analisis Linea", "Centro Negocios Linea", "Clasificador 1 Linea", "Clasificador 2 Linea", "Comentario", "Numero Lote", "Lote", "Cantidad", "Fecha Lote", "Identificador Externo (Unico)", "Numero Campo Personalizado", "Nombre Campo Personalizado", "Valor Campo Personalizado", "Numero Dscto Global", "Nombre Dscto Global", "Tipo Dscto. Global", "Porcentaje Dscto. Global", "Valor Dscto. Global", "Folio", "Linea", "MaderaComunaRolOrigen", "MaderaManzanaRolOrigen", "MaderaManzanaRolOrigen", "MaderaCodigoPlanCONAF", "MaderaLatitudOrigen", "MaderaLatitudOrigen", "MaderaSistemaReferencia", "Rut Transportista", "Rut Chofer", "Nombre Chofer", "Patente", "Patente Carro", "Direccion Destino", "Ciudad Destino", "Comuna Destino", "Fecha Salida", "Hora Salida", "Fecha Llegada"];
+async function cargarGuias() {
+  const res = await callBackend('listarGuias', {});
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  if (!res.ok) { document.getElementById('gd-guias').innerHTML = '<span style="color:#c0392b">' + esc(res.error) + '</span>'; return; }
+  const ahora = new Date(), hoy = ahora.toLocaleDateString('sv-SE'), hora = ahora.toTimeString().slice(0, 5);
+  const optV = res.vehiculos.map(v => `<option value="${esc(v['Patente'])}">${esc(v['Patente'])}${v['Patente Carro'] ? ' + ' + esc(v['Patente Carro']) : ''} ${esc(v['Descripcion'] || '')}</option>`).join('');
+  const optC = res.choferes.map(c => `<option value="${esc(c['RUT'])}">${esc(c['Nombre'])} (${esc(c['RUT'])})</option>`).join('');
+  const dest = new Set(res.destinos.filter(d => d['Direccion'] && d['Comuna']).map(d => String(d['Centro de Costo'])));
+  document.getElementById('gd-sin-guia').innerHTML = res.entregasSinGuia.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Entrega</th><th>Obra</th><th>Vehículo</th><th>Chofer</th><th>Salida</th><th>Llegada</th><th></th></tr></thead><tbody>` +
+    res.entregasSinGuia.map(e => `<tr data-ent="${esc(e.id)}"><td>${esc(e.id)}<br><span style="color:#888">${esc(e.fecha)} · ${esc(e.nReq)} · ${e.lineas} línea(s)</span></td>
+      <td>${esc(e.obra)}<br><span style="color:${dest.has(String(e.centro)) ? '#888' : '#c0392b'}">${esc(e.centro)}${dest.has(String(e.centro)) ? '' : ' · falta dirección'}</span></td>
+      <td><select class="gd-v" style="margin:0;min-width:110px"><option value="">—</option>${optV}</select></td>
+      <td><select class="gd-c" style="margin:0;min-width:130px"><option value="">—</option>${optC}</select></td>
+      <td><input type="date" class="gd-fs" value="${hoy}" style="margin:0;width:130px"><input type="time" class="gd-hs" value="${hora}" style="margin:0;width:90px"></td>
+      <td><input type="date" class="gd-fl" value="${hoy}" style="margin:0;width:130px"></td>
+      <td><button class="secondary" style="width:auto;margin:0;padding:4px 8px" onclick="crearGuiaUI(this)">Crear guía</button></td></tr>`).join('') + '</tbody></table></div>'
+    : '<span style="color:#27ae60">Todas las entregas tienen guía.</span>';
+  const color = { 'POR EMITIR': '#d35400', 'EN ARCHIVO': '#2980b9', 'EMITIDA': '#27ae60', 'ANULADA': '#999' };
+  document.getElementById('gd-guias').innerHTML = res.guias.length ? `<div style="overflow-x:auto"><table><thead><tr><th></th><th>Guía</th><th>Obra</th><th>Vehículo / chofer</th><th>Destino</th><th>Salida</th><th>Estado</th><th>Folio Defontana</th></tr></thead><tbody>` +
+    res.guias.map(g => `<tr><td>${g.estado === 'EMITIDA' || g.estado === 'ANULADA' ? '' : `<input type="checkbox" class="gd-sel" value="${esc(g.id)}" style="width:auto;margin:0" ${g.estado === 'POR EMITIR' ? 'checked' : ''}>`}</td>
+      <td>${esc(g.id)}<br><span style="color:#888">${esc(g.nReq)}</span></td><td>${esc(g.obra)}<br><span style="color:#888">${esc(g.centro)}</span></td>
+      <td>${esc(g.patente)}<br>${esc(g.chofer)}</td><td>${esc(g.destino)}</td><td>${esc(g.salida)}</td>
+      <td style="color:${color[g.estado] || '#555'};font-weight:bold">${esc(g.estado)}${g.archivo ? '<br><span style="font-weight:normal;color:#888">' + esc(g.archivo) + '</span>' : ''}</td>
+      <td>${g.estado === 'EMITIDA' ? '<b>' + esc(g.folio) + '</b>' : g.estado === 'ANULADA' ? '' : `<input class="gd-folio" data-id="${esc(g.id)}" placeholder="N°" style="width:70px;margin:0"><button class="secondary" style="width:auto;margin:0 0 0 4px;padding:2px 6px" onclick="anotarFolioGuia(this)">Anotar</button>`}</td></tr>`).join('') + '</tbody></table></div>'
+    : '<span style="color:#888">Aún no hay guías.</span>';
+  const tabla = (titulo, tipo, cols, filas, campos) => `<h4 style="margin:8px 0 4px">${titulo}</h4><table><thead><tr>${cols.map(c => '<th>' + c + '</th>').join('')}<th></th></tr></thead><tbody>` +
+    filas.map(f => '<tr>' + campos.map(k => '<td>' + esc(f[k]) + '</td>').join('') + '<td></td></tr>').join('') +
+    `<tr>${campos.map(k => `<td><input data-k="${esc(k)}" placeholder="${esc(k)}" style="margin:0;min-width:90px"></td>`).join('')}<td><button class="secondary" style="width:auto;margin:0;padding:2px 8px" onclick="guardarMaestroGuiaUI(this,'${tipo}')">Agregar</button></td></tr></tbody></table>`;
+  document.getElementById('gd-maestros').innerHTML =
+    tabla('Vehículos', 'vehiculo', ['Patente', 'Patente carro', 'Descripción'], res.vehiculos, ['Patente', 'Patente Carro', 'Descripcion']) +
+    tabla('Choferes', 'chofer', ['RUT', 'Nombre'], res.choferes, ['RUT', 'Nombre']) +
+    tabla('Destinos (dirección de cada obra)', 'destino', ['Centro de costo', 'Obra', 'Dirección', 'Comuna', 'Ciudad'], res.destinos, ['Centro de Costo', 'Obra', 'Direccion', 'Comuna', 'Ciudad']) +
+    '<p style="color:#777">Para corregir uno, agrégalo de nuevo con la misma patente, RUT o centro de costo.</p>';
+  document.getElementById('gd-config').innerHTML = '<table><thead><tr><th>Campo</th><th>Valor</th><th>Nota</th></tr></thead><tbody>' +
+    res.config.map(c => `<tr><td>${esc(c.campo)}</td><td><input value="${esc(c.valor)}" data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:180px"></td>
+      <td style="color:${/CONFIRMAR|COMPLETAR/.test(c.nota) ? '#d35400' : '#777'}">${esc(c.nota)}</td></tr>`).join('') + '</tbody></table>';
+}
+async function crearGuiaUI(btn) {
+  const tr = btn.closest('tr'), q = s => tr.querySelector(s).value;
+  btn.disabled = true;
+  const r = await callBackend('registrarGuiaEntrega', { idEntrega: tr.dataset.ent, patente: q('.gd-v'), rutChofer: q('.gd-c'),
+    fechaSalida: q('.gd-fs'), horaSalida: q('.gd-hs'), fechaLlegada: q('.gd-fl'), usuario: currentUser });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast('Guía ' + r.idGuia + ' lista para Defontana.'); cargarGuias();
+}
+async function guardarMaestroGuiaUI(btn, tipo) {
+  const datos = {}; btn.closest('tr').querySelectorAll('input[data-k]').forEach(i => datos[i.dataset.k] = i.value.trim());
+  const r = await callBackend('guardarMaestroGuia', { tipo, datos });
+  if (!r.ok) { toast(r.error); return; }
+  toast('Guardado.'); cargarGuias();
+}
+async function guardarConfigGuiaUI(inp) {
+  const r = await callBackend('guardarConfigGuia', { campo: inp.dataset.campo, valor: inp.value });
+  toast(r.ok ? 'Guardado.' : r.error);
+}
+async function descargarExcelGuias() {
+  const ids = [...document.querySelectorAll('.gd-sel:checked')].map(x => x.value);
+  if (!ids.length) { toast('Marca las guías a cargar en Defontana.'); return; }
+  const r = await callBackend('datosExcelGuias', { ids });
+  if (!r.ok) { toast(r.error); return; }
+  const fila1 = new Array(82).fill(''); Object.keys(GD_GRUPOS).forEach(k => fila1[k] = GD_GRUPOS[k]);
+  const aFecha = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s)); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : s; };
+  const datos = r.filas.map(f => f.map((v, i) => [2, 79, 81].includes(i) ? aFecha(v) : v));
+  const ws = XLSX.utils.aoa_to_sheet([fila1, GD_COLUMNAS].concat(datos), { cellDates: true });
+  const ini = Object.keys(GD_GRUPOS).map(Number).sort((a, b) => a - b);
+  ws['!merges'] = ini.map((c, i) => ({ s: { r: 0, c: c }, e: { r: 0, c: (i + 1 < ini.length ? ini[i + 1] : 82) - 1 } })).filter(m => m.e.c > m.s.c);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  XLSX.writeFile(wb, 'Guias_Defontana_' + new Date().toLocaleString('sv-SE').slice(0, 16).replace(/[-: ]/g, '') + '.xlsx');
+  await callBackend('actualizarGuias', { ids: r.ids, estado: 'EN ARCHIVO' });
+  toast(r.ids.length + ' guía(s) en el archivo. Súbelo en Defontana → Guía masiva → Carga masiva.'); cargarGuias();
+}
+async function anotarFolioGuia(btn) {
+  const inp = btn.previousElementSibling;
+  const r = await callBackend('actualizarGuias', { id: inp.dataset.id, folio: inp.value });
+  if (!r.ok) { toast(r.error); return; }
+  toast('Folio anotado.'); cargarGuias();
+}
+async function anularGuiasUI() {
+  const ids = [...document.querySelectorAll('.gd-sel:checked')].map(x => x.value);
+  if (!ids.length) { toast('Marca las guías a anular.'); return; }
+  if (!confirm('¿Anular ' + ids.length + ' guía(s) que aún no se emiten en Defontana? La entrega vuelve a quedar sin guía.')) return;
+  const r = await callBackend('actualizarGuias', { ids, estado: 'ANULADA' });
+  toast(r.ok ? 'Anuladas.' : r.error); cargarGuias();
 }
 
 /* ---------------- Carga semanal del Registro de Compras del SII (09-12-2026) ---------------- */
