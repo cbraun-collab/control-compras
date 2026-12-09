@@ -2534,15 +2534,21 @@ async function descargarExcelGuias() {
   const r = await callBackend('datosExcelGuias', { ids });
   if (!r.ok) { toast(r.error); return; }
   const fila1 = new Array(82).fill(''); Object.keys(GD_GRUPOS).forEach(k => fila1[k] = GD_GRUPOS[k]);
-  const aFecha = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s)); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : s; };
-  const datos = r.filas.map(f => f.map((v, i) => [2, 79, 81].includes(i) ? aFecha(v) : v));
-  const ws = XLSX.utils.aoa_to_sheet([fila1, GD_COLUMNAS].concat(datos), { cellDates: true });
-  const ini = Object.keys(GD_GRUPOS).map(Number).sort((a, b) => a - b);
-  ws['!merges'] = ini.map((c, i) => ({ s: { r: 0, c: c }, e: { r: 0, c: (i + 1 < ini.length ? ini[i + 1] : 82) - 1 } })).filter(m => m.e.c > m.s.c);
+  const ws = XLSX.utils.aoa_to_sheet([fila1, GD_COLUMNAS].concat(r.filas));
+  // Fechas y hora como número de Excel (sin zona horaria: con objetos Date la fecha quedaba un día antes)
+  r.filas.forEach((f, k) => {
+    [2, 79, 81].forEach(i => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(f[i]));
+      if (m) ws[XLSX.utils.encode_cell({ r: k + 2, c: i })] = { t: 'n', v: (Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000, z: 'dd-mm-yyyy' }; });
+    const h = /^(\d{1,2}):(\d{2})$/.exec(String(f[80]));
+    if (h) ws[XLSX.utils.encode_cell({ r: k + 2, c: 80 })] = { t: 'n', v: (+h[1] * 60 + +h[2]) / 1440, z: 'hh:mm' };
+  });
+  // Celdas combinadas idénticas a la plantilla de Defontana
+  ws['!merges'] = ['A1:L1', 'M1:P1', 'Q1:AD1', 'AE1:AI1', 'AJ1:AV1', 'BB1:BJ1', 'BK1:BL1', 'BM1:BS1', 'BT1:CD1'].map(XLSX.utils.decode_range);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
   XLSX.writeFile(wb, 'Guias_Defontana_' + new Date().toLocaleString('sv-SE').slice(0, 16).replace(/[-: ]/g, '') + '.xlsx');
   await callBackend('actualizarGuias', { ids: r.ids, estado: 'EN ARCHIVO' });
-  toast(r.ids.length + ' guía(s) en el archivo. Súbelo en Defontana → Guía masiva → Carga masiva.'); cargarGuias();
+  toast(r.ids.length + ' guía(s) en el archivo. Súbelo en Defontana → Guía masiva → Carga masiva.' +
+    (r.sinPrecio && r.sinPrecio.length ? ' OJO: sin precio ' + r.sinPrecio.join(', ') + ' (revisar en Defontana antes de emitir).' : '')); cargarGuias();
 }
 async function anotarFolioGuia(btn) {
   const inp = btn.previousElementSibling;
