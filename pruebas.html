@@ -380,6 +380,21 @@
 
     <!-- ===================== VISTA: FACTURAS (Administración) ===================== -->
     <section id="view-facturas" class="view hidden">
+      <div class="card" id="card-sii">
+        <h3>Cargar desde el SII (Registro de Compras)</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Una vez por semana (los lunes llega el recordatorio), o cualquier día. En el SII:
+          <b>Registro de Compras y Ventas → Compras → mes → Descargar detalles</b> (CSV). Todas las facturas quedan en el libro sin digitar;
+          las que calzan con su OC recibida (RUT y monto ±2% o $10.000, hasta 6 OC) quedan <b>conciliadas</b> con su obra y centro de costo.
+          Las demás quedan en la lista de abajo: ábrelas con su PDF en «Cargar factura» o márcalas como gasto sin OC. Si una factura ya estaba, se salta.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <label class="secondary" style="width:auto;margin:0;padding:8px 12px;cursor:pointer;border:2px solid #CF4520;border-radius:6px;color:#CF4520;font-weight:600">📎 Elegir archivo del SII<input type="file" accept=".csv,.txt,.xls,.xlsx" style="display:none" onchange="siiLeerArchivo(this)"></label>
+          <button class="primary" id="sii-btn" onclick="siiCargar(this)" style="width:auto; margin:0;" disabled>Cargar</button>
+        </div>
+        <div id="sii-archivo" style="font-size:12px;margin-top:6px"></div>
+        <div id="sii-resultado" style="margin-top:8px"></div>
+        <h4 style="margin:12px 0 4px">Por asignar <span id="sii-ultima" style="font-weight:normal;font-size:11px;color:#888"></span></h4>
+        <div id="sii-pendientes" style="font-size:12px"></div>
+      </div>
       <div class="card">
         <h3>Cargar factura</h3>
         <p style="font-size:12px; color:#555; margin:0 0 8px;">Adjunta el PDF de la factura. La IA lee folio, RUT, montos y las guías
@@ -866,7 +881,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarFacturasPorAsignar', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -997,6 +1012,7 @@ function obtenerPerfil(accessToken) {
     cargarRequisiciones();
     verificarAccesoAdmin();
     cargarObrasVigentes();
+    if (location.hash === '#sii') { const t = document.querySelector('nav .tab[data-view="facturas"]'); if (t) { t.click(); setTimeout(() => document.getElementById('card-sii').scrollIntoView(), 300); } }
   });
 }
 
@@ -1033,7 +1049,7 @@ document.querySelectorAll('nav .tab').forEach(btn => {
       cargarParaEntrega(); cargarPrestamos();
     }
     if (btn.dataset.view === 'facturas') {
-      cargarFacturas(); cargarPagos();
+      cargarFacturas(); cargarPagos(); siiPendientes();
     }
   });
 });
@@ -2243,16 +2259,18 @@ async function leerFacturaUI(input) {
   if (!res.ok) { caja.innerHTML = `<a href="${subida.link}" target="_blank">Ver archivo</a> · <span style="color:#c0392b">No se pudo leer: ${esc(res.error)}</span>`; return; }
   facturaEnTrabajo = { factura: res.factura, archivo: subida.link, lineas: res.factura.asignaciones.map(a => Object.assign({ marcada: true }, a))
     .concat(res.otrasLineas.map(l => Object.assign({ marcada: false, cantidad: l.porFacturar, precioUnitarioFactura: l.precioOC, calce: '' }, l))) };
-  pintarFacturaEnTrabajo(res.yaRegistrada);
+  pintarFacturaEnTrabajo(res.yaRegistrada, res.pendienteRCV);
 }
 
-function pintarFacturaEnTrabajo(yaRegistrada) {
+function pintarFacturaEnTrabajo(yaRegistrada, pendienteRCV) {
   const caja = document.getElementById('fac-trabajo');
   const t = facturaEnTrabajo, fa = t.factura;
+  yaRegistrada = t.yaRegistrada = yaRegistrada || t.yaRegistrada || ''; pendienteRCV = t.pendienteRCV = pendienteRCV || t.pendienteRCV || '';
   const esc = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const campo = (k, etiqueta, ancho) => `<label style="font-size:11px;margin:0">${etiqueta}<input data-fac="${k}" value="${esc(fa[k])}" style="max-width:${ancho}px;margin:0"></label>`;
   caja.innerHTML = `<a href="${t.archivo}" target="_blank">Ver factura</a>
     ${yaRegistrada ? `<div style="color:#c0392b;font-weight:bold">⚠️ Esta factura ya está registrada (${esc(yaRegistrada)}).</div>` : ''}
+    ${pendienteRCV ? `<div style="color:#16a085;font-weight:bold">Esta factura vino en el Registro de Compras del SII (${esc(pendienteRCV)}): al confirmar se completa esa misma fila.</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
       ${campo('folio', 'Folio', 110)}${campo('fecha', 'Fecha', 110)}${campo('rutEmisor', 'RUT proveedor', 130)}
       ${campo('razonSocial', 'Proveedor', 260)}${campo('neto', 'Neto', 110)}${campo('iva', 'IVA', 100)}${campo('total', 'Total', 110)}
@@ -2419,6 +2437,66 @@ function lineaTrazabilidadHTML(l, esc) {
       <span><b>${esc(l.codigo)}</b> ${esc(l.descripcion)}</span>
       <span>${barra}<span style="color:${color};font-weight:bold;margin-left:4px">${esc(l.estado)}</span></span></summary>
     <div style="margin:6px 0 0 8px;line-height:1.6">${det.join('<br>')}</div></details>`;
+}
+
+/* ---------------- Carga semanal del Registro de Compras del SII (09-12-2026) ---------------- */
+let siiFilas = null, siiPeriodo = '';
+async function siiLeerArchivo(input) {
+  const f = input.files[0]; input.value = ''; if (!f) return;
+  const out = document.getElementById('sii-archivo'), esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  try {
+    const buf = await f.arrayBuffer();
+    let a;
+    if (/\.(csv|txt)$/i.test(f.name)) {
+      const txt = new TextDecoder(/�/.test(new TextDecoder('utf-8').decode(buf.slice(0, 5000))) ? 'windows-1252' : 'utf-8').decode(buf);
+      const l0 = txt.split('\n')[0], sep = (l0.match(/;/g) || []).length > (l0.match(/,/g) || []).length ? ';' : ',';
+      a = txt.split(/\r?\n/).map(l => l.split(sep));
+    } else {
+      const wb = XLSX.read(buf, { type: 'array' });
+      a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+    }
+    siiFilas = REPOC.leerRCV(a);
+    const m = f.name.match(/(20\d{2})(\d{2})/); siiPeriodo = m ? m[1] + '-' + m[2] : f.name;
+    const nc = siiFilas.filter(x => x.neto < 0).length;
+    out.innerHTML = '✅ ' + esc(f.name) + ': <b>' + siiFilas.length + '</b> documentos' + (nc ? ' (' + nc + ' notas de crédito)' : '') + '. Presiona Cargar.';
+    document.getElementById('sii-btn').disabled = !siiFilas.length;
+  } catch (e) { siiFilas = null; out.innerHTML = '❌ ' + esc(e.message); document.getElementById('sii-btn').disabled = true; }
+}
+async function siiCargar(btn) {
+  if (!siiFilas || !siiFilas.length) return;
+  btn.disabled = true; const caja = document.getElementById('sii-resultado');
+  caja.innerHTML = '<p style="color:#888;font-size:12px">Cargando y pareando con las OC…</p>';
+  const res = await callBackend('cargarRegistroComprasSII', { filas: siiFilas, periodo: siiPeriodo, usuario: currentUser });
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  if (!res.ok) { caja.innerHTML = '<p style="color:#c0392b">' + esc(res.error) + '</p>'; btn.disabled = false; return; }
+  siiFilas = null; document.getElementById('sii-archivo').textContent = '';
+  caja.innerHTML = `<p style="font-size:13px"><b>${res.nuevas}</b> facturas nuevas: <b style="color:#16a085">${res.conciliadas} conciliadas con su OC</b> y
+    <b style="color:#d35400">${res.porAsignar} por asignar</b>. ${res.repetidas} ya estaban.${res.otrosTipos ? ' ' + res.otrosTipos + ' documentos de otro tipo no se cargaron.' : ''}</p>
+    ${res.pareadas.length ? '<details><summary style="cursor:pointer;font-size:12px">Ver las conciliadas</summary><table style="font-size:11px"><thead><tr><th>Folio</th><th>Proveedor</th><th>Neto</th><th>OC</th><th>Dif. vs OC</th></tr></thead><tbody>' +
+      res.pareadas.map(p => `<tr><td>${esc(p.folio)}</td><td>${esc(p.proveedor)}</td><td>${pesosCL(p.neto)}</td><td>${p.ocs.map(esc).join(', ')}</td><td>${pesosCL(p.diferencia)}</td></tr>`).join('') + '</tbody></table></details>' : ''}
+    ${res.notasCredito.length ? '<p style="font-size:12px;margin-top:6px"><b>' + res.notasCredito.length + ' notas de crédito</b> (no se cargan aquí; anótalas en Recepción → «Devoluciones en espera» si corresponden a una devolución): ' +
+      res.notasCredito.map(n => esc(n.proveedor) + ' N° ' + esc(n.folio) + ' ' + pesosCL(n.monto)).join(' · ') + '</p>' : ''}`;
+  btn.disabled = false;
+  siiPendientes(); cargarFacturas(); cargarPagos();
+}
+async function siiPendientes() {
+  const caja = document.getElementById('sii-pendientes'); if (!caja) return;
+  const res = await callBackend('listarFacturasPorAsignar', {});
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  if (!res.ok) { caja.innerHTML = '<span style="color:#c0392b">' + esc(res.error) + '</span>'; return; }
+  document.getElementById('sii-ultima').textContent = res.ultimaCarga ? '· última carga: ' + res.ultimaCarga : '';
+  caja.innerHTML = res.data.length ? `<table><thead><tr><th>Folio</th><th>Proveedor</th><th>RUT</th><th>Fecha</th><th>Neto</th><th></th></tr></thead><tbody>` +
+    res.data.map(f => `<tr><td>${esc(f.folio)}</td><td>${esc(f.proveedor)}</td><td>${esc(f.rut)}</td><td>${esc(f.fecha)}</td><td>${pesosCL(f.neto)}</td>
+      <td><button class="secondary" style="width:auto;margin:0;padding:2px 8px;font-size:11px" onclick="siiSinOC('${esc(f.id)}','${esc(f.proveedor)}')">Gasto sin OC</button></td></tr>`).join('') +
+    '</tbody></table><p style="color:#777">Para asignarla a material recibido: «Adjuntar factura» con su PDF; la IA la reconoce y completa esta misma fila.</p>'
+    : '<span style="color:#27ae60">No hay facturas por asignar.</span>';
+}
+async function siiSinOC(id, proveedor) {
+  const motivo = prompt('Motivo del gasto sin OC (' + proveedor + '), ej. telefonía, servicios básicos, seguro:');
+  if (!motivo) return;
+  const r = await callBackend('marcarFacturaSinOC', { id, motivo });
+  if (!r.ok) { toast(r.error); return; }
+  toast('Marcada como gasto sin OC.'); siiPendientes(); cargarFacturas();
 }
 
 /* ---------------- Informe de cuadre (08-12-2026) ---------------- */
@@ -3218,7 +3296,8 @@ var REPOC = (function () {
       var r = a[i]; if (!t(r[c.folio]) || !t(r[c.rut])) continue;
       var tipo = t(r[c.tipo]), signo = /^61$|CREDITO/.test(N(tipo)) ? -1 : 1;
       out.push({ tipo: tipo, rut: rut(r[c.rut]), proveedor: t(r[c.razon]), folio: t(r[c.folio]).replace(/^0+/, ''), fecha: fecha(r[c.fe]),
-        neto: signo * (monto(r[c.neto]) + monto(r[c.exento])), total: signo * monto(r[c.total]) });
+        neto: signo * (monto(r[c.neto]) + monto(r[c.exento])), total: signo * monto(r[c.total]),
+        exento: signo * monto(r[c.exento]), iva: signo * (monto(r[c.total]) - monto(r[c.neto]) - monto(r[c.exento])) });
     }
     return out;
   }
