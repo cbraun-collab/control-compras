@@ -2688,22 +2688,22 @@ async function cargarCuadreBodega() {
         .map(([k, v]) => `<div style="border:1px solid #FBC3AE;border-radius:8px;padding:6px 10px;background:#fff"><div style="color:#777">${k}</div><b>${pesosCL(v)}</b></div>`).join('')}</div>
     <p style="font-size:11px;color:#777;margin:0 0 6px">Último cierre de conteo: ${esc(res.corteConteo || 'sin fecha (se usa el stock antes de todo movimiento)')}${res.conteoEnMes ? ' · <b>cae en este mes</b>' : ''}.
       Ingresos a precio de OC: ${pesosCL(res.valorIngresosOC)}. Valores a valor unitario de Inventario o último precio de OC.${res.sinFecha ? ' · ' + res.sinFecha + ' movimientos sin fecha no se cuentan.' : ''}
-      Las salidas de EPP aún no se registran como movimiento y no aparecen.</p>
+      Las salidas de EPP (desde el 14-12-2026) van en su propia columna.</p>
     <div style="overflow-x:auto"><table style="font-size:11px"><thead><tr><th>Código</th><th>Descripción</th><th>Inicial</th><th>+ Recepción</th><th>+ Dev. obra</th>
-      <th>− Entregas</th><th>− Dev. proveedor</th><th>Conteo</th><th>Dif. conteo</th><th>Final</th><th>Dañado</th><th>Alertas</th></tr></thead>
+      <th>− Entregas</th><th>− EPP</th><th>− Dev. proveedor</th><th>Conteo</th><th>Dif. conteo</th><th>Final</th><th>Dañado</th><th>Alertas</th></tr></thead>
       <tbody>${res.filas.map(f => `<tr><td>${esc(f.codigo)}</td><td>${esc(f.descripcion)} <span style="color:#888">${esc(f.unidad)}</span></td><td>${f.inicial}</td>
-        <td>${f.recepciones}</td><td>${f.devObra}</td><td>${f.entregas}</td><td>${f.devProv}</td><td>${n(f.conteo)}</td>
+        <td>${f.recepciones}</td><td>${f.devObra}</td><td>${f.entregas}</td><td>${f.epp || ''}</td><td>${f.devProv}</td><td>${n(f.conteo)}</td>
         <td style="${f.difConteo ? 'color:#c0392b;font-weight:bold' : ''}">${n(f.difConteo)}</td><td><b>${f.final}</b></td><td>${f.danado || ''}</td>
-        <td style="color:#c0392b">${f.alertas.map(esc).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="12" style="color:#888">Sin movimientos en el mes.</td></tr>'}</tbody></table></div>`;
+        <td style="color:#c0392b">${f.alertas.map(esc).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="13" style="color:#888">Sin movimientos en el mes.</td></tr>'}</tbody></table></div>`;
 }
 function descargarCuadreBodegaExcel() {
   if (!cuadreBodRes) { toast('Primero presiona Generar.'); return; }
   const r = cuadreBodRes, t = r.totales, wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Mes', 'Último cierre de conteo', 'Stock inicial $', 'Ingresos $', 'Salidas $', 'Diferencia conteo $', 'Stock final $'],
     [r.mes, r.corteConteo, t.inicial, t.ingresos, t.salidas, t.difConteo, t.final]]), 'Resumen');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Código', 'Descripción', 'Unidad', 'Inicial', 'Recepción', 'Dev. obra', 'Entregas', 'Dev. proveedor', 'Conteo',
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Código', 'Descripción', 'Unidad', 'Inicial', 'Recepción', 'Dev. obra', 'Entregas', 'EPP', 'Dev. proveedor', 'Conteo',
     'Dif. conteo', 'Final', 'Dañado', 'Valor unitario', 'Alertas']].concat(r.filas.map(f => [f.codigo, f.descripcion, f.unidad, f.inicial, f.recepciones, f.devObra,
-    f.entregas, f.devProv, f.conteo, f.difConteo, f.final, f.danado, f.valorUnitario, f.alertas.join(' | ')]))), 'Artículos');
+    f.entregas, f.epp || 0, f.devProv, f.conteo, f.difConteo, f.final, f.danado, f.valorUnitario, f.alertas.join(' | ')]))), 'Artículos');
   XLSX.writeFile(wb, 'Cuadre_bodega_' + r.mes + '.xlsx');
 }
 
