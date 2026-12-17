@@ -787,7 +787,7 @@
       <div class="card">
         <h3>Requisiciones</h3>
         <button class="secondary" onclick="cargarRequisiciones()">Actualizar</button>
-        <input id="filtro-requisiciones" placeholder="Buscar por N° o código de obra..." style="margin-top:8px;" oninput="filtrarTablaRequisiciones()">
+        <input id="filtro-requisiciones" placeholder="Buscar por N°, obra o quién la pidió..." style="margin-top:8px;" oninput="filtrarTablaRequisiciones()">
         <table id="tabla-requisiciones">
           <thead><tr><th>N°</th><th>Obra</th><th>Criticidad</th><th>Estado</th><th>Acciones</th></tr></thead>
           <tbody></tbody>
@@ -799,7 +799,7 @@
         <button class="secondary" onclick="cargarOC()">Actualizar</button>
         <input id="filtro-oc" placeholder="Buscar por N° o código de obra..." style="margin-top:8px;" oninput="filtrarTablaOC()">
         <table id="tabla-oc">
-          <thead><tr><th>N° OC</th><th>Obra</th><th>Proveedor</th><th>Total</th><th>Estado</th><th>Cambiar a</th></tr></thead>
+          <thead><tr><th>N° OC</th><th>Obra</th><th>Solicitado por</th><th>Proveedor</th><th>Total</th><th>Estado</th><th>Cambiar a</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -2093,6 +2093,7 @@ function renderTablaOC(filas) {
     <tr>
       <td>${r['N OC']}</td>
       <td>${r['Obra'] || ''}</td>
+      <td style="font-size:12px">${String(r['Solicitante'] || '').replace(/ \(.*\)$/, '')}<br><span style="color:#888;font-size:11px">${r['N Requisicion Origen'] || ''}</span></td>
       <td>${r['Proveedor']}</td>
       <td>$${Number(r['Total Final OC'] || 0).toLocaleString('es-CL')}</td>
       <td>${r['Estado']}</td>
@@ -2113,7 +2114,8 @@ function filtrarTablaOC() {
     String(r['N OC'] || '').toUpperCase().includes(termino) ||
     String(r['Centro de Costo'] || '').toUpperCase().includes(termino) ||
     String(r['Obra'] || '').toUpperCase().includes(termino) ||
-    String(r['N Requisicion Origen'] || '').toUpperCase().includes(termino)
+    String(r['N Requisicion Origen'] || '').toUpperCase().includes(termino) ||
+    String(r['Solicitante'] || '').toUpperCase().includes(termino)
   );
   renderTablaOC(filtradas);
 }
@@ -2132,6 +2134,7 @@ async function cargarOCRecepcion() {
     <div class="rec-oc" data-noc="${esc(o.nOC)}" style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:10px">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
         <b style="color:var(--teal)">${esc(o.nOC)} — ${esc(o.proveedor)}</b>
+        ${o.solicitante ? `<span style="font-size:12px;color:#555">Solicitado por ${esc(String(o.solicitante).replace(/ \(.*\)$/, ''))} · ${esc(o.nRequisicion)}</span>` : ''}
         <span style="font-size:12px;color:${o.estado === 'RECIBIDO PARCIAL' ? '#b9770e' : '#555'}">${esc(o.estado)}</span>
       </div>
       <div style="font-size:12px;color:#777">${esc(o.nRequisicion)} · ${esc(o.centroCosto)} · ${esc(o.obra)}${o.rut ? ' · RUT ' + esc(o.rut) : ''}</div>
