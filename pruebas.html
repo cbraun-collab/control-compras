@@ -142,8 +142,10 @@
     <button class="tab" data-view="recepcion" data-modulo="Inventario">Parte de Entrada (Recepción)</button>
     <button class="tab" data-view="entrega" data-modulo="Inventario">Consumo Interno (Entrega)</button>
     <button class="tab" data-view="guias" data-modulo="Inventario">Guías de despacho</button>
+    <button class="tab" data-view="bodegas" data-modulo="Inventario">Bodegas y traspasos</button>
     <div class="grupo"><span class="ic">📊</span>Gestión</div>
     <button class="tab" data-view="seguimiento" data-modulo="Gestión">Panel de control</button>
+    <button class="tab" data-view="validaciones" data-modulo="Gestión">Validaciones de gerencia</button>
     <button class="tab" data-view="trazabilidad" data-modulo="Gestión">Trazabilidad</button>
     <button class="tab" data-view="cuadre" data-modulo="Gestión">Informe de cuadre</button>
     <button class="tab" data-view="precios" data-modulo="Gestión">Historial de precios</button>
@@ -275,6 +277,8 @@
           cotización <b>más barata si llega a tiempo</b> a la fecha necesaria en obra; si no llega, la app
           te muestra un resumen para que elijas.
         </p>
+        <label style="font-size:12px;display:flex;gap:6px;align-items:flex-start;margin:8px 0;color:#7a3b00"><input type="checkbox" id="comp-otro-proveedor" style="width:auto;margin:2px 0 0">
+          Quiero comprar a otro proveedor o local, no al más conveniente (requiere la validación de Carlos Braun antes de emitir la OC)</label>
         <button class="primary" id="btn-guardar-comparativo" onclick="enviarComparativo()">Guardar Comparativo</button>
       </div>
     </section>
@@ -282,6 +286,7 @@
     <!-- ===================== VISTA: OC ===================== -->
     <section id="view-oc" class="view hidden">
       <div class="card">
+        <button class="secondary" style="width:auto;margin:0 0 8px;float:right" onclick="abrirHistorialOC()">📚 Historial de órdenes de compra</button>
         <h3>Emitir Orden de Compra</h3>
         <label>Selecciona la Requisición (ya con comparativo guardado)</label>
         <select id="oc-select-req" onchange="cargarRequisicionEnOC()">
@@ -472,6 +477,59 @@
         <h3>Configuración del encabezado de la guía</h3>
         <p style="font-size:12px;color:#555;margin:0 0 6px">Valores fijos que pide la plantilla de Defontana. Los marcados CONFIRMAR o COMPLETAR se revisan con Claudia antes de la primera carga.</p>
         <div id="gd-config" style="font-size:12px"></div>
+      </div>
+    </section>
+
+    <!-- ===================== VISTA: VALIDACIONES DE GERENCIA (17-12-2026) ===================== -->
+    <section id="view-validaciones" class="view hidden">
+      <div class="card">
+        <h3>Validaciones de gerencia</h3>
+        <p style="font-size:12px;color:#555;margin:0 0 6px">Lo que necesita el visto bueno de Carlos Braun: <b>códigos nuevos</b>, <b>bodegas nuevas</b> y
+          <b>compras a un proveedor que no es el más conveniente</b>. Cada solicitud llega por correo con un botón que abre esta pantalla. <span id="val-ayuda"></span></p>
+        <button class="secondary" style="width:auto;margin:0" onclick="cargarValidaciones()">Actualizar</button>
+        <div id="val-lista"></div>
+      </div>
+    </section>
+
+    <!-- ===================== VISTA: BODEGAS Y TRASPASOS (17-12-2026) ===================== -->
+    <section id="view-bodegas" class="view hidden">
+      <div class="card">
+        <h3>Bodegas</h3>
+        <p style="font-size:12px;color:#555;margin:0 0 6px">Para requisiciones cuenta solo el stock de la <b>bodega oficina</b> y la <b>bodega de herramientas</b>.
+          Lo que está en bodegas de obra o terreno se muestra aparte y no cuenta como disponible. Defontana sigue con una sola bodega hasta el corte de enero.</p>
+        <div id="bod-lista" style="font-size:12px;overflow-x:auto"></div>
+        <h4 style="margin:12px 0 4px">Pedir una bodega nueva (la aprueba Carlos Braun)</h4>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px">
+          <label style="font-size:11px;margin:0">Código (mayúsculas)<input id="bn-codigo" placeholder="HERRAMIENTAS OFICINA" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Nombre<input id="bn-nombre" placeholder="Bodega de herramientas oficina" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Tipo<select id="bn-tipo" style="margin:0"><option value="HERRAMIENTAS">Bodega de herramientas</option><option value="OBRA">Bodega de obra / terreno</option><option value="CENTRAL">Bodega oficina (central)</option></select></label>
+          <label style="font-size:11px;margin:0">Centro de costo (obra)<input id="bn-cc" placeholder="001-021-O26-CB" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Obra<input id="bn-obra" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Responsable (correo)<input id="bn-resp" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Dirección<input id="bn-dir" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Motivo<input id="bn-motivo" style="margin:0"></label>
+        </div>
+        <button class="primary" style="width:auto;margin-top:8px" onclick="pedirBodegaUI(this)">Enviar a validación</button>
+      </div>
+      <div class="card">
+        <h3>Traspaso entre bodegas</h3>
+        <p style="font-size:12px;color:#555;margin:0 0 6px">Sale de una bodega y entra en otra con el mismo N° TRP-…; el total de la empresa no cambia y no es consumo
+          (el costo se carga a la obra con la entrega, como hoy). Lo reservado para una requisición no puede salir de la bodega oficina hacia terreno.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label style="font-size:11px;margin:0">Desde<select id="trp-origen" style="margin:0;min-width:200px"></select></label>
+          <label style="font-size:11px;margin:0">Hacia<select id="trp-destino" style="margin:0;min-width:200px"></select></label>
+          <label style="font-size:11px;margin:0">Recibe<input id="trp-recibe" placeholder="Nombre de quien recibe" style="margin:0"></label>
+          <label style="font-size:11px;margin:0;flex:1">Observación<input id="trp-obs" style="margin:0"></label>
+        </div>
+        <div id="trp-items"></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="secondary" style="width:auto;margin:0" onclick="agregarLineaTraspaso()">+ Artículo</button>
+          <button class="primary" style="width:auto;margin:0" onclick="registrarTraspasoUI(this)">Registrar traspaso</button></div>
+        <h4 style="margin:12px 0 4px">Últimos traspasos</h4>
+        <div id="trp-lista" style="font-size:12px;overflow-x:auto"></div>
+      </div>
+      <div class="card">
+        <h3>Stock fuera de la bodega oficina</h3>
+        <div id="bod-fuera" style="font-size:12px;overflow-x:auto"></div>
       </div>
     </section>
 
@@ -797,7 +855,8 @@
       <div class="card">
         <h3>Órdenes de Compra</h3>
         <button class="secondary" onclick="cargarOC()">Actualizar</button>
-        <input id="filtro-oc" placeholder="Buscar por N° o código de obra..." style="margin-top:8px;" oninput="filtrarTablaOC()">
+        <button class="secondary" onclick="abrirHistorialOC()">📚 Historial completo (RUT, N° OC, requisición)</button>
+        <input id="filtro-oc" placeholder="Buscar por N°, obra, requisición o quién la pidió..." style="margin-top:8px;" oninput="filtrarTablaOC()">
         <table id="tabla-oc">
           <thead><tr><th>N° OC</th><th>Obra</th><th>Solicitado por</th><th>Proveedor</th><th>Total</th><th>Estado</th><th>Cambiar a</th></tr></thead>
           <tbody></tbody>
@@ -1041,6 +1100,7 @@ function obtenerPerfil(accessToken) {
     cargarRequisiciones();
     verificarAccesoAdmin();
     cargarObrasVigentes();
+    revisarValidacionesAlEntrar();
     if (location.hash === '#sii') { const t = document.querySelector('nav .tab[data-view="facturas"]'); if (t) { t.click(); setTimeout(() => document.getElementById('card-sii').scrollIntoView(), 300); } }
   });
 }
@@ -1115,15 +1175,23 @@ function agregarFilaItemRequisicion() {
     if (termino.length < 2) { sugerenciasBox.style.display = 'none'; return; }
     debounceTimer = setTimeout(async () => {
       const res = await callBackend('buscarArticulo', { termino });
-      if (!res.ok || !res.data.length) { sugerenciasBox.style.display = 'none'; return; }
+      const pieNuevo = `<div class="sug-nuevo" style="padding:8px;cursor:pointer;font-size:12px;color:#CF4520;background:#fff8f3">➕ ¿No está? Solicitar código nuevo${res.ok && !res.data.length ? ' para «' + escV(termino) + '»' : ''} (lo aprueba Carlos Braun)</div>`;
+      if (!res.ok || !res.data.length) {
+        sugerenciasBox.innerHTML = '<div style="padding:8px;font-size:12px;color:#888">No encontré artículos con «' + escV(termino) + '». Prueba con otras palabras.</div>' + pieNuevo;
+        sugerenciasBox.style.display = 'block';
+        sugerenciasBox.querySelector('.sug-nuevo').onclick = () => { sugerenciasBox.style.display = 'none'; solicitarCodigoNuevoUI(termino); };
+        return;
+      }
       sugerenciasBox.innerHTML = res.data.map(a => `
         <div class="sugerencia-item" data-codigo="${a.codigo}" data-desc="${a.descripcion.replace(/"/g,'&quot;')}" data-unidad="${a.unidad}" data-stock="${a.stockActual}" data-disponible="${a.disponible ?? a.stockActual}" data-reservado="${a.reservado || 0}"
              style="padding:8px; cursor:pointer; border-bottom:1px solid #eee; font-size:12px;">
           <b>${a.codigo}</b> — ${a.descripcion}<br>
           <span style="color:${Number(a.disponible ?? a.stockActual) > 0 ? '#27ae60' : '#c0392b'};">Disponible: ${a.disponible ?? a.stockActual} ${a.unidad}</span>
-          <span style="color:#777;"> · stock ${a.stockActual}${Number(a.reservado) > 0 ? ', reservado ' + a.reservado : ''}</span>
-        </div>`).join('');
+          <span style="color:#777;"> · stock oficina ${a.stockActual}${Number(a.reservado) > 0 ? ', reservado ' + a.reservado : ''}</span>
+          ${(a.enTerreno || []).length ? `<br><span style="color:#b9770e;">En terreno (no disponible): ${a.enTerreno.map(t => t.bodega + ' ' + t.cantidad).join(' · ')}</span>` : ''}
+        </div>`).join('') + pieNuevo;
       sugerenciasBox.style.display = 'block';
+      sugerenciasBox.querySelector('.sug-nuevo').onclick = () => { sugerenciasBox.style.display = 'none'; solicitarCodigoNuevoUI(termino); };
       sugerenciasBox.querySelectorAll('.sugerencia-item').forEach(item => {
         item.addEventListener('click', () => {
           buscador.value = `${item.dataset.codigo} — ${item.dataset.desc}`;
@@ -1536,14 +1604,39 @@ async function enviarComparativo() {
     });
     notas.push('Ganadores elegidos por ' + currentUser + ' (la más barata no llegaba a tiempo o tenía un aviso): ' + cambios.join('; '));
   }
+  // Compra a otro proveedor que no es el más conveniente (Carlos, 17-12-2026): se elige en la misma ventana
+  // y queda esperando la validación de gerencia. «Más conveniente» = la más barata que llega a tiempo y sin aviso.
+  let noConveniente = [], motivoNoConveniente = '';
+  if (document.getElementById('comp-otro-proveedor').checked) {
+    const todos = [...new Set(cotizaciones.map(c => c.codigo))].map(codigo => {
+      const delItem = cotizaciones.filter(c => c.codigo === codigo);
+      return { codigo, delItem, masBarata: delItem.reduce((a, c) => Number(c.precioUnitario) < Number(a.precioUnitario) ? c : a), tarde: false, conAviso: false };
+    });
+    const eleccion2 = await elegirGanadores(todos, cotizaciones, { libre: true });
+    if (!eleccion2) { toast('No se guardó: falta elegir los proveedores.'); return; }
+    todos.forEach(p => {
+      const elegida = eleccion2.get(p.codigo);
+      const validas = p.delItem.filter(c => llegaATiempo(c.plazoEntrega) && !c.nota && (!c.calce || c.calce === 'alta'));
+      const conv = validas.length ? validas.reduce((a, c) => Number(c.precioUnitario) < Number(a.precioUnitario) ? c : a) : null;
+      p.delItem.forEach(c => { c.ganadorManual = (c === elegida); });
+      if (conv && elegida !== conv && Number(elegida.precioUnitario) > Number(conv.precioUnitario)) noConveniente.push({ codigo: p.codigo, elegido: elegida.proveedor,
+        precioElegido: Number(elegida.precioUnitario), conveniente: conv.proveedor, precioConveniente: Number(conv.precioUnitario) });
+    });
+    if (noConveniente.length) {
+      motivoNoConveniente = await pedirMotivoNoConvenienteV(noConveniente);
+      if (!motivoNoConveniente) { toast('No se guardó.'); return; }
+    }
+  }
   cotizaciones.forEach(c => { delete c.cargos; delete c.detalleCargos; delete c.nota; delete c.calce; });
 
   btn.disabled = true;
   const textoOriginal = btn.textContent;
   btn.textContent = 'Guardando...';
   try {
-    const res = await callBackend('guardarComparativo', { usuario: currentUser, nRequisicion: nReq, cotizaciones, nota: notas.join(' | ') });
-    toast(res.ok ? (notas.length ? 'Comparativo guardado con el ganador que elegiste.' : 'Comparativo guardado. Ganó la más barata, que llega a tiempo.') : 'Error: ' + res.error);
+    const res = await callBackend('guardarComparativo', { usuario: currentUser, nRequisicion: nReq, cotizaciones, nota: notas.join(' | '), noConveniente, motivoNoConveniente });
+    toast(res.ok ? (res.validacion ? 'Comparativo guardado. La compra espera la validación de Carlos Braun (' + res.validacion + '); la OC se emite cuando la apruebe.'
+      : notas.length || noConveniente.length ? 'Comparativo guardado con el ganador que elegiste.' : 'Comparativo guardado. Ganó la más barata, que llega a tiempo.') : 'Error: ' + res.error);
+    if (res.ok) document.getElementById('comp-otro-proveedor').checked = false;
     if (res.ok) {
       poblarSelectorRequisicionesComparativo();
       document.getElementById('comp-select-req').value = '';
@@ -1586,7 +1679,8 @@ function saldoDe(codigo) {
 // Ventana única: una fila por producto que necesita decisión y una columna por proveedor.
 // Muestra precio, plazo/llegada, avisos de la IA y el total por proveedor (con flete una
 // sola vez). Devuelve Map(codigo -> cotización elegida), o null si se cancela.
-function elegirGanadores(pendientes, todas) {
+function elegirGanadores(pendientes, todas, opciones) {
+  const libre = !!(opciones && opciones.libre);
   return new Promise(resolve => {
     const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const pesos = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CL');
@@ -1629,8 +1723,9 @@ function elegirGanadores(pendientes, todas) {
     }).join('');
     fondo.innerHTML = `<div style="background:#fff;border-radius:10px;max-width:96vw;width:1100px;max-height:94vh;display:flex;flex-direction:column;padding:14px;font-size:13px">
       <h3 style="margin:0 0 4px;color:#CF4520">Elige los ganadores (${pendientes.length} producto${pendientes.length === 1 ? '' : 's'})</h3>
+      ${libre ? '<div style="color:#7a3b00;font-size:12px;margin-bottom:6px;background:#fff8f3;padding:6px;border-radius:6px">Elige a quién comprar cada producto. Si no es la opción más conveniente (la más barata que llega a tiempo y sin avisos), se pide el motivo y la validación de Carlos Braun.</div>' : ''}
       <div style="color:#555;font-size:12px;margin-bottom:8px">Se necesita en obra el <b>${necesaria ? necesaria.toLocaleDateString('es-CL') : '(sin fecha)'}</b>.
-        En estos productos la cotización más barata <b>no llega a tiempo</b> o <b>tiene un aviso</b> (otra marca, unidad o medida).
+        ${libre ? '' : 'En estos productos la cotización más barata <b>no llega a tiempo</b> o <b>tiene un aviso</b> (otra marca, unidad o medida).'}
         ${fijos.length ? `Los otros ${fijos.length} productos ya quedaron con la más barata, que llega a tiempo y sin avisos.` : ''}
         Llegada estimada: días hábiles de lunes a viernes, sin feriados.</div>
       <div style="overflow:auto;flex:1;border:1px solid #eee">
@@ -2072,7 +2167,8 @@ function filtrarTablaRequisiciones() {
   const filtradas = requisicionesActuales.filter(r =>
     String(r['N Requisicion'] || '').toUpperCase().includes(termino) ||
     String(r['Centro de Costo'] || '').toUpperCase().includes(termino) ||
-    String(r['Obra'] || '').toUpperCase().includes(termino)
+    String(r['Obra'] || '').toUpperCase().includes(termino) ||
+    String(r['Solicitante'] || '').toUpperCase().includes(termino)
   );
   renderTablaRequisiciones(filtradas);
 }
@@ -2128,6 +2224,7 @@ async function cargarOCRecepcion() {
   const res = await callBackend('listarOCParaRecepcion', { termino: document.getElementById('rec-buscar').value });
   if (!res.ok) { caja.innerHTML = '<p style="color:#c0392b">Error: ' + res.error + '</p>'; return; }
   bodegaPorDefecto = res.bodegaPorDefecto || bodegaPorDefecto;
+  if (!bodegasV.length) cargarListaBodegas();
   const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   if (!res.data.length) { caja.innerHTML = '<p style="color:#888;font-size:12px">No hay OC abiertas que coincidan.</p>'; return; }
   caja.innerHTML = res.data.map(o => `
@@ -2148,7 +2245,7 @@ async function cargarOCRecepcion() {
       </table></div>
       ${o.pendienteTotal ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
         <label style="font-size:11px;margin:0">N° guía de despacho *<input class="rec-guia" style="max-width:150px;margin:0"></label>
-        <label style="font-size:11px;margin:0">Bodega<input class="rec-bodega" value="${esc(bodegaPorDefecto)}" style="max-width:160px;margin:0"></label>
+        <label style="font-size:11px;margin:0">Bodega<input class="rec-bodega" list="lista-bodegas" value="${esc(bodegaPorDefecto)}" style="max-width:180px;margin:0"></label>
         <label style="font-size:11px;margin:0;flex:1;min-width:160px">Observación<input class="rec-obs" style="margin:0" placeholder="daños, diferencias, llegó de más…"></label>
         <button type="button" class="secondary" style="width:auto;margin:0" onclick="recibirTodoPendiente(this)">Llegó todo lo que falta</button>
         <button type="button" class="primary" style="width:auto;margin:0" onclick="registrarRecepcionUI(this)">Registrar recepción</button>
@@ -2483,20 +2580,26 @@ async function cargarGuias() {
   const optV = res.vehiculos.map(v => `<option value="${esc(v['Patente'])}">${esc(v['Patente'])}${v['Patente Carro'] ? ' + ' + esc(v['Patente Carro']) : ''} ${esc(v['Descripcion'] || '')}</option>`).join('');
   const optC = res.choferes.map(c => `<option value="${esc(c['RUT'])}">${esc(c['Nombre'])} (${esc(c['RUT'])})</option>`).join('');
   const dest = new Set(res.destinos.filter(d => d['Direccion'] && d['Comuna']).map(d => String(d['Centro de Costo'])));
-  document.getElementById('gd-sin-guia').innerHTML = res.entregasSinGuia.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Entrega</th><th>Obra</th><th>Vehículo</th><th>Chofer</th><th>Salida</th><th>Llegada</th><th></th></tr></thead><tbody>` +
+  // Tipo de traslado y de despacho: todas las opciones del SII; parte con lo de la configuración (17-12-2026)
+  const cfgV = k => ((res.config || []).find(c => c.campo === k) || {}).valor || '';
+  const optTipos = (lista, def) => (lista || []).map(t => `<option value="${esc(t[0])}" ${t[0] === def ? 'selected' : ''}>${esc(t[0])} · ${esc(t[1])}</option>`).join('');
+  gdTipos = { traslado: res.tiposTraslado || [], despacho: res.tiposDespacho || [] };
+  const optT = optTipos(res.tiposTraslado, cfgV('Tipo de Traslado')), optD = optTipos(res.tiposDespacho, cfgV('Tipo de Despacho'));
+  document.getElementById('gd-sin-guia').innerHTML = res.entregasSinGuia.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Entrega</th><th>Obra</th><th>Vehículo</th><th>Chofer</th><th>Salida</th><th>Llegada</th><th>Tipo de traslado / despacho (SII)</th><th></th></tr></thead><tbody>` +
     res.entregasSinGuia.map(e => `<tr data-ent="${esc(e.id)}"><td>${esc(e.id)}<br><span style="color:#888">${esc(e.fecha)} · ${esc(e.nReq)} · ${e.lineas} línea(s)</span></td>
       <td>${esc(e.obra)}<br><span style="color:${dest.has(String(e.centro)) ? '#888' : '#c0392b'}">${esc(e.centro)}${dest.has(String(e.centro)) ? '' : ' · falta dirección'}</span></td>
       <td><select class="gd-v" style="margin:0;min-width:110px"><option value="">—</option>${optV}</select></td>
       <td><select class="gd-c" style="margin:0;min-width:130px"><option value="">—</option>${optC}</select></td>
       <td><input type="date" class="gd-fs" value="${hoy}" style="margin:0;width:130px"><input type="time" class="gd-hs" value="${hora}" style="margin:0;width:90px"></td>
       <td><input type="date" class="gd-fl" value="${hoy}" style="margin:0;width:130px"></td>
+      <td><select class="gd-tt" style="margin:0 0 4px;min-width:200px;font-size:11px">${optT}</select><br><select class="gd-td" style="margin:0;min-width:200px;font-size:11px">${optD}</select></td>
       <td><button class="secondary" style="width:auto;margin:0;padding:4px 8px" onclick="crearGuiaUI(this)">Crear guía</button></td></tr>`).join('') + '</tbody></table></div>'
     : '<span style="color:#27ae60">Todas las entregas tienen guía.</span>';
   const color = { 'POR EMITIR': '#d35400', 'EN ARCHIVO': '#2980b9', 'EMITIDA': '#27ae60', 'ANULADA': '#999' };
   document.getElementById('gd-guias').innerHTML = res.guias.length ? `<div style="overflow-x:auto"><table><thead><tr><th></th><th>Guía</th><th>Obra</th><th>Vehículo / chofer</th><th>Destino</th><th>Salida</th><th>Estado</th><th>Folio Defontana</th></tr></thead><tbody>` +
     res.guias.map(g => `<tr><td>${g.estado === 'EMITIDA' || g.estado === 'ANULADA' ? '' : `<input type="checkbox" class="gd-sel" value="${esc(g.id)}" style="width:auto;margin:0" ${g.estado === 'POR EMITIR' ? 'checked' : ''}>`}</td>
       <td>${esc(g.id)}<br><span style="color:#888">${esc(g.nReq)}</span></td><td>${esc(g.obra)}<br><span style="color:#888">${esc(g.centro)}</span></td>
-      <td>${esc(g.patente)}<br>${esc(g.chofer)}</td><td>${esc(g.destino)}</td><td>${esc(g.salida)}</td>
+      <td>${esc(g.patente)}<br>${esc(g.chofer)}</td><td>${esc(g.destino)}</td><td>${esc(g.salida)}${g.tipoTraslado ? '<br><span style="color:#888">Traslado ' + esc(g.tipoTraslado) + ' · despacho ' + esc(g.tipoDespacho) + '</span>' : ''}</td>
       <td style="color:${color[g.estado] || '#555'};font-weight:bold">${esc(g.estado)}${g.archivo ? '<br><span style="font-weight:normal;color:#888">' + esc(g.archivo) + '</span>' : ''}</td>
       <td>${g.estado === 'EMITIDA' ? '<b>' + esc(g.folio) + '</b>' : g.estado === 'ANULADA' ? '' : `<input class="gd-folio" data-id="${esc(g.id)}" placeholder="N°" style="width:70px;margin:0"><button class="secondary" style="width:auto;margin:0 0 0 4px;padding:2px 6px" onclick="anotarFolioGuia(this)">Anotar</button>`}</td></tr>`).join('') + '</tbody></table></div>'
     : '<span style="color:#888">Aún no hay guías.</span>';
@@ -2509,14 +2612,17 @@ async function cargarGuias() {
     tabla('Destinos (dirección de cada obra)', 'destino', ['Centro de costo', 'Obra', 'Dirección', 'Comuna', 'Ciudad'], res.destinos, ['Centro de Costo', 'Obra', 'Direccion', 'Comuna', 'Ciudad']) +
     '<p style="color:#777">Para corregir uno, agrégalo de nuevo con la misma patente, RUT o centro de costo.</p>';
   document.getElementById('gd-config').innerHTML = '<table><thead><tr><th>Campo</th><th>Valor</th><th>Nota</th></tr></thead><tbody>' +
-    res.config.map(c => `<tr><td>${esc(c.campo)}</td><td><input value="${esc(c.valor)}" data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:180px"></td>
+    res.config.map(c => `<tr><td>${esc(c.campo)}${/Tipo de (Traslado|Despacho)/.test(c.campo) ? '<br><span style="color:#888;font-size:11px">valor por defecto; cada guía puede elegir otro</span>' : ''}</td><td>${c.campo === 'Tipo de Traslado' || c.campo === 'Tipo de Despacho'
+        ? `<select data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:220px">${optTipos(c.campo === 'Tipo de Traslado' ? res.tiposTraslado : res.tiposDespacho, c.valor)}</select>`
+        : `<input value="${esc(c.valor)}" data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:180px">`}</td>
       <td style="color:${/CONFIRMAR|COMPLETAR/.test(c.nota) ? '#d35400' : '#777'}">${esc(c.nota)}</td></tr>`).join('') + '</tbody></table>';
 }
+let gdTipos = { traslado: [], despacho: [] };
 async function crearGuiaUI(btn) {
   const tr = btn.closest('tr'), q = s => tr.querySelector(s).value;
   btn.disabled = true;
   const r = await callBackend('registrarGuiaEntrega', { idEntrega: tr.dataset.ent, patente: q('.gd-v'), rutChofer: q('.gd-c'),
-    fechaSalida: q('.gd-fs'), horaSalida: q('.gd-hs'), fechaLlegada: q('.gd-fl'), usuario: currentUser });
+    fechaSalida: q('.gd-fs'), horaSalida: q('.gd-hs'), fechaLlegada: q('.gd-fl'), tipoTraslado: q('.gd-tt'), tipoDespacho: q('.gd-td'), usuario: currentUser });
   btn.disabled = false;
   if (!r.ok) { toast(r.error); return; }
   toast('Guía ' + r.idGuia + ' lista para Defontana.'); cargarGuias();
@@ -4593,6 +4699,253 @@ async function enviarRevisionDisponibilidad() {
     btn.textContent = textoOriginal;
   }
 }
+
+
+/* ===== VALIDACIONES DE GERENCIA · CÓDIGOS NUEVOS · BODEGAS Y TRASPASOS · HISTORIAL DE OC (17-12-2026) ===== */
+const escV = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const pesosV = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CL');
+function modalV(html, ancho) {
+  const f = document.createElement('div');
+  f.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2000;display:flex;align-items:center;justify-content:center;padding:10px';
+  f.innerHTML = '<div style="background:#fff;border-radius:10px;max-width:96vw;width:' + (ancho || 720) + 'px;max-height:94vh;overflow:auto;padding:16px;font-size:13px">' + html + '</div>';
+  document.body.appendChild(f);
+  return f;
+}
+function fotoReducidaV(file) {
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res({ base64: c.toDataURL('image/jpeg', 0.8).split(',')[1], mimeType: 'image/jpeg' });
+    };
+    img.onerror = () => res(null); img.src = url;
+  });
+}
+// Buscador de artículos reutilizable: input + caja de sugerencias; alElegir(articulo)
+function buscadorArticuloV(input, caja, alElegir) {
+  let t;
+  input.addEventListener('input', () => {
+    clearTimeout(t); const term = input.value.trim();
+    if (term.length < 2) { caja.style.display = 'none'; return; }
+    t = setTimeout(async () => {
+      const r = await callBackend('buscarArticulo', { termino: term });
+      caja.innerHTML = (r.data || []).map((a, i) => `<div data-i="${i}" style="padding:6px;cursor:pointer;border-bottom:1px solid #eee;font-size:12px"><b>${escV(a.codigo)}</b> — ${escV(a.descripcion)} <span style="color:#777">(${escV(a.unidad)})</span></div>`).join('') || '<div style="padding:6px;color:#888;font-size:12px">Sin resultados</div>';
+      caja.style.display = 'block';
+      caja.querySelectorAll('[data-i]').forEach(d => d.onclick = () => { const a = r.data[+d.dataset.i]; input.value = a.codigo + ' — ' + a.descripcion; caja.style.display = 'none'; alElegir(a); });
+    }, 300);
+  });
+}
+
+/* ---------- Código nuevo (desde la requisición) ---------- */
+function solicitarCodigoNuevoUI(texto) {
+  const f = modalV(`<h3 style="margin:0 0 6px;color:#CF4520">➕ Solicitar código nuevo</h3>
+    <p style="font-size:12px;color:#555;margin:0 0 8px">Solo si el artículo <b>no existe</b> en el inventario (búscalo antes con otras palabras). Carlos Braun lo aprueba;
+      al aprobarlo queda creado con stock 0 y su QR, te llega un correo y ya lo puedes agregar a la requisición.</p>
+    <label>Descripción (tipo, medida, material, como en Defontana)</label><input data-k="descripcion" value="${escV(texto || '')}">
+    <label>Unidad</label><select data-k="unidad">${['UN', 'MT', 'KL', 'TR', 'LT', 'JG', 'CJ', 'GL', 'M2', 'M3', 'PAR'].map(u => '<option>' + u + '</option>').join('')}</select>
+    <label>Artículo parecido (misma familia; con él se propone el código)</label><input data-k="similarTxt" placeholder="Busca por código o descripción">
+    <div data-sug style="border:1px solid #eee;display:none;max-height:160px;overflow:auto"></div>
+    <label>¿Para qué obra o motivo?</label><input data-k="motivo" placeholder="Ej.: materiales para tablero de Capilla Río Seco">
+    <label>Foto (opcional: ayuda a saber qué es)</label><input type="file" accept="image/*" data-k="foto">
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="secondary" data-x style="width:auto;margin:0">Cancelar</button>
+      <button data-ok style="width:auto;margin:0">Enviar a validación</button></div>`);
+  const q = k => f.querySelector(`[data-k="${k}"]`);
+  let similar = '';
+  buscadorArticuloV(q('similarTxt'), f.querySelector('[data-sug]'), a => { similar = a.codigo; });
+  f.querySelector('[data-x]').onclick = () => f.remove();
+  f.querySelector('[data-ok]').onclick = async ev => {
+    const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
+    const file = q('foto').files[0], foto = file ? await fotoReducidaV(file) : null;
+    const r = await callBackend('solicitarCodigoNuevo', { usuario: currentUser, descripcion: q('descripcion').value, unidad: q('unidad').value,
+      codigoSimilar: similar, motivo: q('motivo').value, foto });
+    b.disabled = false; b.textContent = 'Enviar a validación';
+    if (!r.ok) { toast(r.error); return; }
+    f.remove();
+    toast('Solicitud ' + r.id + ' enviada a Carlos Braun' + (r.codigoPropuesto ? ' (código propuesto ' + r.codigoPropuesto + ')' : '') + '. Te avisamos por correo.');
+  };
+}
+
+/* ---------- Validaciones de gerencia ---------- */
+function detalleValidacionV(v) {
+  const d = v.detalle || {};
+  if (v.tipo === 'CODIGO_NUEVO') return `Descripción: <b>${escV(d.descripcion)}</b> · unidad ${escV(d.unidad)}<br>Código propuesto: <b>${escV(d.codigoPropuesto || '(sin familia: asígnalo)')}</b>` +
+    (d.codigoSimilar ? ` · parecido a ${escV(d.codigoSimilar)} ${escV(d.descripcionSimilar)}` : '') + `<br>Para: ${escV(d.motivo)}` + (d.foto ? ` · <a href="${escV(d.foto)}" target="_blank">Ver foto</a>` : ' · sin foto');
+  if (v.tipo === 'BODEGA_NUEVA') return `<b>${escV(d.codigo)}</b> · ${escV(d.nombre)} · ${escV(d.tipo)} · stock para requisiciones: <b>${d.cuenta ? 'sí' : 'no (terreno)'}</b><br>` +
+    `${escV([d.obra, d.centroCosto].filter(Boolean).join(' · ') || 'sin obra')} · responsable ${escV(d.responsable)}${d.direccion ? ' · ' + escV(d.direccion) : ''}${d.motivo ? '<br>Motivo: ' + escV(d.motivo) : ''}`;
+  if (v.tipo === 'COMPRA_NO_CONVENIENTE') return `Motivo: <i>${escV(d.motivo)}</i><table style="margin:6px 0 0;font-size:12px"><thead><tr><th>Producto</th><th>Cant.</th><th>Elegido</th><th>Más conveniente</th><th>Diferencia</th></tr></thead><tbody>` +
+    (d.items || []).map(i => `<tr><td>${escV(i.codigo)} ${escV(i.descripcion)}</td><td>${escV(i.cantidad)}</td><td>${escV(i.elegido)} ${pesosV(i.precioElegido)}</td><td>${escV(i.conveniente)} ${pesosV(i.precioConveniente)}</td><td>${pesosV((i.precioElegido - i.precioConveniente) * (i.cantidad || 0))}</td></tr>`).join('') +
+    `</tbody></table><b>Diferencia neta total: ${pesosV(d.diferencia)}</b>`;
+  return escV(JSON.stringify(d));
+}
+async function cargarValidaciones(resaltar) {
+  const box = document.getElementById('val-lista');
+  box.innerHTML = '<p style="color:#888">Cargando…</p>';
+  const r = await callBackend('listarValidaciones', { usuario: currentUser });
+  if (!r.ok) { box.innerHTML = '<p style="color:#c0392b">' + escV(r.error) + '</p>'; return; }
+  marcarPendientesValidacion(r.esValidador ? r.pendientes : 0);
+  document.getElementById('val-ayuda').textContent = r.esValidador
+    ? 'Eres validador: aprueba, corrige (en códigos nuevos) o rechaza con motivo. Todo queda registrado.'
+    : 'Aquí ves las solicitudes que hiciste y su estado. Las aprueba Carlos Braun (gerencia).';
+  if (!r.data.length) { box.innerHTML = '<p style="color:#888">No hay solicitudes.</p>'; return; }
+  const color = { PENDIENTE: '#d35400', APROBADA: '#27ae60', RECHAZADA: '#c0392b' };
+  box.innerHTML = r.data.map(v => `<div class="val-card" data-id="${escV(v.id)}" style="border:1px solid ${v.id === resaltar ? '#CF4520' : '#ddd'};border-radius:8px;padding:10px;margin-top:10px">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#003B49">${escV(v.tipoTexto)} · ${escV(v.resumen)}</b>
+        <span style="font-weight:bold;color:${color[v.estado] || '#555'}">${escV(v.estado)}</span></div>
+      <div style="font-size:12px;color:#777">${escV(v.id)} · ${escV(v.fecha)} · pide ${escV(v.solicitanteNombre)}${v.validador ? ' · ' + (v.estado === 'APROBADA' ? 'aprobó' : 'rechazó') + ' ' + escV(v.validador) + ' el ' + escV(v.fechaValidacion) : ''}${v.comentario ? ' · «' + escV(v.comentario) + '»' : ''}</div>
+      <div style="font-size:12px;margin-top:6px">${detalleValidacionV(v)}</div>
+      ${r.esValidador && v.estado === 'PENDIENTE' ? `<div style="margin-top:8px;background:#fafafa;padding:8px;border-radius:6px">
+        ${v.tipo === 'CODIGO_NUEVO' ? `<div style="display:flex;gap:6px;flex-wrap:wrap"><label style="font-size:11px;margin:0">Código<input data-c="codigo" value="${escV(v.detalle.codigoPropuesto || '')}" style="margin:0;width:120px"></label>
+          <label style="font-size:11px;margin:0;flex:1">Descripción<input data-c="descripcion" value="${escV(v.detalle.descripcion)}" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Unidad<input data-c="unidad" value="${escV(v.detalle.unidad)}" style="margin:0;width:60px"></label></div>` : ''}
+        <label style="font-size:11px;margin:4px 0 0">Comentario (obligatorio si rechazas)</label><input data-c="comentario" style="margin:0">
+        <div style="display:flex;gap:8px;margin-top:6px"><button style="width:auto;margin:0" onclick="resolverValidacionUI(this,'APROBAR')">✓ Aprobar</button>
+          <button class="secondary" style="width:auto;margin:0;color:#c0392b;border-color:#c0392b" onclick="resolverValidacionUI(this,'RECHAZAR')">✗ Rechazar</button></div></div>` : ''}
+    </div>`).join('');
+  if (resaltar) { const el = box.querySelector(`[data-id="${CSS.escape(resaltar)}"]`); if (el) el.scrollIntoView({ block: 'center' }); }
+}
+async function resolverValidacionUI(btn, decision) {
+  const card = btn.closest('.val-card'), c = k => { const el = card.querySelector(`[data-c="${k}"]`); return el ? el.value : ''; };
+  btn.disabled = true;
+  const r = await callBackend('resolverValidacion', { usuario: currentUser, id: card.dataset.id, decision, comentario: c('comentario'),
+    cambios: { codigo: c('codigo'), descripcion: c('descripcion'), unidad: c('unidad') } });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast((decision === 'APROBAR' ? 'Aprobada. ' : 'Rechazada. ') + (r.mensaje || 'Se avisó por correo a quien la pidió.'));
+  cargarValidaciones();
+}
+function marcarPendientesValidacion(n) {
+  const t = document.querySelector('nav .tab[data-view="validaciones"]');
+  if (t) t.textContent = 'Validaciones de gerencia' + (n ? ' (' + n + ')' : '');
+}
+async function revisarValidacionesAlEntrar() {
+  const id = new URLSearchParams(location.search).get('validar');
+  if (id) { const t = document.querySelector('nav .tab[data-view="validaciones"]'); if (t) { t.click(); setTimeout(() => cargarValidaciones(id), 50); } return; }
+  try { const r = await callBackend('listarValidaciones', { usuario: currentUser }); if (r.ok && r.esValidador) marcarPendientesValidacion(r.pendientes); } catch (e) {}
+}
+
+/* ---------- Compra a proveedor no conveniente (desde el comparativo) ---------- */
+function pedirMotivoNoConvenienteV(lista) {
+  return new Promise(resolve => {
+    const f = modalV(`<h3 style="margin:0 0 6px;color:#CF4520">Compra a un proveedor que no es el más conveniente</h3>
+      <p style="font-size:12px;color:#555;margin:0 0 6px">Estos productos no van con la opción más conveniente. La OC no se puede emitir hasta que <b>Carlos Braun</b> lo apruebe; le llega un correo con esta comparación.</p>
+      <table style="font-size:12px"><thead><tr><th>Producto</th><th>Elegido</th><th>Más conveniente</th></tr></thead><tbody>${lista.map(x => `<tr><td>${escV(x.codigo)}</td><td>${escV(x.elegido)} ${pesosV(x.precioElegido)}</td><td>${escV(x.conveniente)} ${pesosV(x.precioConveniente)}</td></tr>`).join('')}</tbody></table>
+      <label>Motivo (ej.: local en Punta Arenas, se necesita hoy, garantía, calidad)</label><textarea data-m rows="3" style="width:100%"></textarea>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="secondary" data-x style="width:auto;margin:0">Cancelar</button><button data-ok style="width:auto;margin:0">Enviar a validación</button></div>`, 620);
+    f.querySelector('[data-x]').onclick = () => { f.remove(); resolve(null); };
+    f.querySelector('[data-ok]').onclick = () => { const m = f.querySelector('[data-m]').value.trim(); if (!m) { toast('Escribe el motivo.'); return; } f.remove(); resolve(m); };
+  });
+}
+
+/* ---------- Bodegas y traspasos ---------- */
+let bodegasV = [];
+async function cargarListaBodegas() {
+  const r = await callBackend('listarBodegas', {});
+  bodegasV = r.ok ? r.data : [];
+  let dl = document.getElementById('lista-bodegas');
+  if (!dl) { dl = document.createElement('datalist'); dl.id = 'lista-bodegas'; document.body.appendChild(dl); }
+  dl.innerHTML = bodegasV.map(b => `<option value="${escV(b.codigo)}">${escV(b.nombre)}</option>`).join('');
+  return bodegasV;
+}
+async function cargarBodegasUI() {
+  await cargarListaBodegas();
+  document.getElementById('bod-lista').innerHTML = '<table><thead><tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Stock para requisiciones</th><th>Obra · centro de costo</th><th>Responsable</th></tr></thead><tbody>' +
+    bodegasV.map(b => `<tr><td><b>${escV(b.codigo)}</b></td><td>${escV(b.nombre)}</td><td>${escV(b.tipoTexto)}</td><td style="color:${b.cuenta ? '#27ae60' : '#b9770e'}">${b.cuenta ? 'Sí' : 'No (terreno)'}</td><td>${escV([b.obra, b.centroCosto].filter(Boolean).join(' · '))}</td><td>${escV(b.responsable)}</td></tr>`).join('') + '</tbody></table>';
+  const opt = bodegasV.map(b => `<option value="${escV(b.codigo)}">${escV(b.codigo)} · ${escV(b.nombre)}</option>`).join('');
+  document.getElementById('trp-origen').innerHTML = opt;
+  document.getElementById('trp-destino').innerHTML = '<option value="">— elige —</option>' + opt;
+  if (!document.querySelector('#trp-items .trp-linea')) agregarLineaTraspaso();
+  cargarTraspasosUI(); cargarStockFueraUI();
+}
+async function pedirBodegaUI(btn) {
+  const q = id => document.getElementById(id).value;
+  btn.disabled = true;
+  const r = await callBackend('solicitarBodega', { usuario: currentUser, codigo: q('bn-codigo'), nombre: q('bn-nombre'), tipo: q('bn-tipo'),
+    centroCosto: q('bn-cc'), obra: q('bn-obra'), responsable: q('bn-resp'), direccion: q('bn-dir'), motivo: q('bn-motivo') });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  ['bn-codigo', 'bn-nombre', 'bn-cc', 'bn-obra', 'bn-resp', 'bn-dir', 'bn-motivo'].forEach(id => document.getElementById(id).value = '');
+  toast('Solicitud ' + r.id + ' enviada a Carlos Braun. La bodega queda disponible cuando la apruebe.');
+}
+function agregarLineaTraspaso() {
+  const d = document.createElement('div');
+  d.className = 'trp-linea';
+  d.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-top:6px;flex-wrap:wrap';
+  d.innerHTML = `<div style="flex:1;min-width:220px;position:relative"><input class="trp-buscar" placeholder="Código o descripción" style="margin:0">
+      <div class="trp-sug" style="display:none;position:absolute;z-index:10;background:#fff;border:1px solid #ddd;width:100%;max-height:180px;overflow:auto"></div>
+      <div class="trp-stock" style="font-size:11px;color:#777"></div><input type="hidden" class="trp-cod"></div>
+    <input class="trp-cant" type="number" min="0" step="any" placeholder="Cant." style="max-width:80px;margin:0">
+    <button class="secondary" style="width:auto;margin:0;padding:4px 8px" onclick="this.closest('.trp-linea').remove()">✕</button>`;
+  document.getElementById('trp-items').appendChild(d);
+  buscadorArticuloV(d.querySelector('.trp-buscar'), d.querySelector('.trp-sug'), async a => {
+    d.querySelector('.trp-cod').value = a.codigo;
+    const r = await callBackend('stockPorBodega', { codigo: a.codigo });
+    const x = (r.data || [])[0];
+    d.querySelector('.trp-stock').textContent = x ? 'Stock por bodega: ' + x.bodegas.map(b => b.bodega + ' ' + b.cantidad).join(' · ') + ' ' + (a.unidad || '') : 'Sin stock registrado';
+  });
+}
+async function registrarTraspasoUI(btn) {
+  const items = [...document.querySelectorAll('#trp-items .trp-linea')].map(l => ({ codigo: l.querySelector('.trp-cod').value, cantidad: l.querySelector('.trp-cant').value }))
+    .filter(i => i.codigo && Number(i.cantidad) > 0);
+  btn.disabled = true;
+  const r = await callBackend('registrarTraspaso', { usuario: currentUser, origen: document.getElementById('trp-origen').value, destino: document.getElementById('trp-destino').value,
+    items, recibe: document.getElementById('trp-recibe').value, observacion: document.getElementById('trp-obs').value });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast('Traspaso ' + r.id + ' registrado (' + r.lineas + ' línea(s)).');
+  document.getElementById('trp-items').innerHTML = ''; agregarLineaTraspaso();
+  document.getElementById('trp-recibe').value = ''; document.getElementById('trp-obs').value = '';
+  cargarTraspasosUI(); cargarStockFueraUI();
+}
+async function cargarTraspasosUI() {
+  const r = await callBackend('listarTraspasos', {});
+  document.getElementById('trp-lista').innerHTML = (r.data || []).length ? '<table><thead><tr><th>Traspaso</th><th>Origen → destino</th><th>Artículos</th><th>Registró</th></tr></thead><tbody>' +
+    r.data.map(t => `<tr><td><b>${escV(t.id)}</b><br><span style="color:#888">${escV(t.fecha)}</span></td><td>${escV(t.origen)} → ${escV(t.destino)}<br><span style="color:#888">${escV(t.comentario)}</span></td>
+      <td>${t.items.map(i => escV(i.codigo) + ' × ' + escV(i.cantidad) + ' ' + escV(i.unidad)).join('<br>')}</td><td>${escV(t.usuario)}</td></tr>`).join('') + '</tbody></table>'
+    : '<p style="color:#888">Aún no hay traspasos.</p>';
+}
+async function cargarStockFueraUI() {
+  const r = await callBackend('stockPorBodega', {});
+  document.getElementById('bod-fuera').innerHTML = (r.data || []).length ? '<table><thead><tr><th>Código</th><th>Por bodega</th></tr></thead><tbody>' +
+    r.data.map(x => `<tr><td><b>${escV(x.codigo)}</b></td><td>${x.bodegas.map(b => `<span style="color:${b.cuenta ? '#27ae60' : '#b9770e'}">${escV(b.bodega)}: ${escV(b.cantidad)}</span>`).join(' · ')}</td></tr>`).join('') + '</tbody></table>'
+    : '<p style="color:#888">Todo el stock está en la bodega oficina.</p>';
+}
+
+/* ---------- Historial de órdenes de compra ---------- */
+function abrirHistorialOC() {
+  const f = modalV(`<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#003B49">📚 Historial de órdenes de compra</h3>
+      <button class="secondary" data-x style="width:auto;margin:0">Cerrar</button></div>
+    <p style="font-size:12px;color:#555;margin:4px 0 6px">Todas las OC, incluso recibidas y anuladas. Busca por RUT del proveedor (con o sin puntos), N° de OC, N° de requisición, proveedor, obra o quién la pidió.</p>
+    <input data-t placeholder="Ej.: 76.123.456-7, OC-0012, REQ-0005, Sodimac, Raddatz" style="margin:0 0 8px">
+    <div data-r style="font-size:12px;overflow-x:auto">Cargando…</div>`, 1000);
+  f.querySelector('[data-x]').onclick = () => f.remove();
+  let t;
+  const buscar = async () => {
+    const box = f.querySelector('[data-r]');
+    const r = await callBackend('historialOC', { termino: f.querySelector('[data-t]').value });
+    if (!r.ok) { box.innerHTML = '<span style="color:#c0392b">' + escV(r.error) + '</span>'; return; }
+    box.innerHTML = r.data.length ? `<div style="color:#777;margin-bottom:4px">${r.total} OC${r.total > r.data.length ? ' (se muestran las ' + r.data.length + ' más recientes)' : ''}</div>
+      <table><thead><tr><th>N° OC</th><th>Fecha</th><th>Proveedor</th><th>Requisición · solicitado por</th><th>Obra</th><th>Total</th><th>Estado</th><th>PDF</th></tr></thead><tbody>` +
+      r.data.map(o => `<tr><td><b>${escV(o.nOC)}</b></td><td>${o.fecha ? new Date(o.fecha).toLocaleDateString('es-CL') : ''}</td><td>${escV(o.proveedor)}<br><span style="color:#888">${escV(o.rut)}</span></td>
+        <td>${escV(o.nReq)}<br><span style="color:#888">${escV(String(o.solicitante || '').replace(/ \(.*?\)/g, ''))}</span></td><td>${escV(o.obra)}<br><span style="color:#888">${escV(o.cc)}</span></td>
+        <td>${pesosV(o.total)}</td><td>${escV(o.estado)}</td>
+        <td>${o.pdf ? `<a href="${escV(o.pdf)}" target="_blank">Abrir</a>` : `<button class="secondary" style="width:auto;margin:0;padding:2px 6px;font-size:11px" onclick="generarPdfHistorialOC(this,'${escV(o.nOC)}')">Generar</button>`}</td></tr>`).join('') + '</tbody></table>'
+      : '<span style="color:#888">No hay OC que coincidan.</span>';
+  };
+  f.querySelector('[data-t]').addEventListener('input', () => { clearTimeout(t); t = setTimeout(buscar, 350); });
+  buscar();
+}
+async function generarPdfHistorialOC(btn, nOC) {
+  btn.disabled = true; btn.textContent = '…';
+  const r = await callBackend('generarPDFOC', { nOC });
+  if (!r.ok) { btn.disabled = false; btn.textContent = 'Generar'; toast(r.error); return; }
+  btn.outerHTML = `<a href="${escV(r.link)}" target="_blank">Abrir</a>`;
+}
+document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => {
+  if (btn.dataset.view === 'validaciones') cargarValidaciones();
+  if (btn.dataset.view === 'bodegas') cargarBodegasUI();
+}));
 
 /* Service worker (network-first, igual patrón que Charla Diaria) */
 if ('serviceWorker' in navigator) {
