@@ -286,7 +286,8 @@
     <!-- ===================== VISTA: OC ===================== -->
     <section id="view-oc" class="view hidden">
       <div class="card">
-        <button class="secondary" style="width:auto;margin:0 0 8px;float:right" onclick="abrirHistorialOC()">📚 Historial de órdenes de compra</button>
+        <button class="secondary" style="width:auto;margin:0 0 8px 6px;float:right" onclick="abrirHistorialOC()">📚 Historial de órdenes de compra</button>
+        <button class="secondary" style="width:auto;margin:0 0 8px;float:right" onclick="abrirCompraDirecta()">🛒 Compra directa oficina</button>
         <h3>Emitir Orden de Compra</h3>
         <label>Selecciona la Requisición (ya con comparativo guardado)</label>
         <select id="oc-select-req" onchange="cargarRequisicionEnOC()">
@@ -364,6 +365,43 @@
           <button class="secondary" onclick="cargarParaEntrega()" style="width:auto; margin:0;">Buscar</button>
         </div>
         <div id="ent-lista" style="margin-top:10px;"></div>
+      </div>
+      <div class="card">
+        <h3>🦺 Salida de EPP desde bodega (sin requisición)</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">El EPP se descuenta del stock <b>solo aquí</b>, al salir de bodega hacia una obra o hacia Prevención.
+          La ficha de Entrega EPP (PWA-SSO-003) es el registro firmado por trabajador y no descuenta stock. El trabajador se elige de la lista del Control de Asistencia.</p>
+        <datalist id="lista-trabajadores"></datalist>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label style="font-size:11px;margin:0;flex:1;min-width:220px">Trabajador (nombre · RUT)<input id="sepp-trab" list="lista-trabajadores" placeholder="Escribe el nombre o el RUT" style="margin:0"></label>
+          <label style="font-size:11px;margin:0;min-width:220px">Obra o Prevención<select id="sepp-obra" style="margin:0"></select></label>
+        </div>
+        <div id="sepp-items"></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="secondary" style="width:auto;margin:0" onclick="lineaArticuloV(document.getElementById('sepp-items'),'sepp-linea')">+ EPP</button>
+          <button class="primary" style="width:auto;margin:0" onclick="registrarSalidaEPPUI(this)">Registrar salida de EPP</button></div>
+      </div>
+      <div class="card">
+        <h3>↩️ Devolución desde obra</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Es el mismo registro que la Devolución de la app Inventario Bodega (N° DEV-…): se puede usar cualquiera de las dos.
+          Se devuelve contra la entrega con que salió el material. Bueno o Usado vuelve a stock; Dañado queda registrado y no suma. Queda el PDF <b>FOR-ADQ-009</b> firmado en Drive, por obra.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label style="font-size:11px;margin:0;min-width:240px">Obra<select id="devo-obra" style="margin:0"><option value="">— Elige la obra —</option></select></label>
+          <label style="font-size:11px;margin:0;flex:1">Filtrar (código, REQ…)<input id="devo-buscar" style="margin:0" onkeydown="if(event.key==='Enter') buscarEntregasDevolucion()"></label>
+          <button class="secondary" style="width:auto;margin:auto 0 0" onclick="buscarEntregasDevolucion()">Buscar entregas</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+          <label style="font-size:11px;margin:0">Estado del material<select id="devo-estado" style="margin:0"><option>Bueno</option><option>Usado</option><option>Dañado</option></select></label>
+          <label style="font-size:11px;margin:0">Devuelve (nombre)<input id="devo-devuelve" style="margin:0"></label>
+          <label style="font-size:11px;margin:0;flex:1">Observación<input id="devo-obs" style="margin:0"></label>
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">
+          <div id="devo-firma1" style="flex:1;min-width:220px"><div style="font-size:11px">Firma de quien devuelve <a href="#" onclick="prepararFirma(document.getElementById('devo-firma1'));return false">borrar</a></div>
+            <canvas class="ent-firma" style="width:100%;height:110px;border:1px dashed #aaa;border-radius:6px;touch-action:none;background:#fff"></canvas></div>
+          <div id="devo-firma2" style="flex:1;min-width:220px"><div style="font-size:11px">Firma de quien recibe en bodega <a href="#" onclick="prepararFirma(document.getElementById('devo-firma2'));return false">borrar</a></div>
+            <canvas class="ent-firma" style="width:100%;height:110px;border:1px dashed #aaa;border-radius:6px;touch-action:none;background:#fff"></canvas></div>
+        </div>
+        <div id="devo-lineas" style="margin-top:8px"></div>
+        <h4 style="margin:12px 0 4px">Últimas devoluciones</h4>
+        <div id="devo-lista" style="overflow-x:auto"></div>
       </div>
       <div class="card">
         <h3>Préstamos y cesiones entre obras</h3>
@@ -526,6 +564,23 @@
           <button class="primary" style="width:auto;margin:0" onclick="registrarTraspasoUI(this)">Registrar traspaso</button></div>
         <h4 style="margin:12px 0 4px">Últimos traspasos</h4>
         <div id="trp-lista" style="font-size:12px;overflow-x:auto"></div>
+      </div>
+      <div class="card">
+        <h3>🗑️ Bajas de herramientas, EPP y materiales</h3>
+        <p style="font-size:12px;color:#555;margin:0 0 6px">Para sacar del stock lo que ya no sirve o no está. Lleva motivo y evidencia (foto o descripción); si es EPP, el trabajador que lo tenía.
+          <b>Pérdida y robo</b> los valida Carlos Braun antes de descontar; el resto lo registran Luis Miranda, Bodega o Prevención y se descuenta al tiro.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px">
+          <label style="font-size:11px;margin:0">Tipo<select id="baj-tipo" style="margin:0" onchange="cambiarTipoBaja()"><option value="HERRAMIENTA">Herramienta</option><option value="EPP">EPP</option><option value="MATERIAL">Material</option></select></label>
+          <label style="font-size:11px;margin:0">Motivo<select id="baj-motivo" style="margin:0" onchange="cambiarTipoBaja()"></select></label>
+          <label style="font-size:11px;margin:0" id="baj-trab-box">Trabajador (nombre · RUT)<input id="baj-trab" list="lista-trabajadores" style="margin:0"></label>
+          <label style="font-size:11px;margin:0" id="baj-den-box">N° denuncia<input id="baj-denuncia" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Detalle<input id="baj-detalle" placeholder="Qué pasó" style="margin:0"></label>
+          <label style="font-size:11px;margin:0">Foto (evidencia)<input id="baj-foto" type="file" accept="image/*" capture="environment" style="margin:0"></label>
+        </div>
+        <div id="baj-art"></div>
+        <button class="primary" style="width:auto;margin-top:8px" onclick="registrarBajaUI(this)">Registrar baja</button>
+        <h4 style="margin:12px 0 4px">Bajas registradas</h4>
+        <div id="baj-lista" style="overflow-x:auto"></div>
       </div>
       <div class="card">
         <h3>Stock fuera de la bodega oficina</h3>
@@ -969,7 +1024,7 @@ function toast(msg) {
 const ACCIONES_LECTURA = new Set(['buscarArticulo', 'buscarProveedor', 'obtenerRequisicion',
   'obtenerRequisicionParaRevision', 'listarRequisicionesAbiertas', 'obtenerGanadoresComparativo',
   'listarRequisiciones', 'listarOC', 'listarStockCritico', 'listarPresupuestoCC',
-  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarFacturasPorAsignar', 'listarGuias', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor']);
+  'obtenerDocumentosAsociados', 'listarReservas', 'listarOCParaRecepcion', 'listarRecepciones', 'listarFacturas', 'listarPagos', 'trazabilidad', 'informeCuadre', 'cuadreBodegaMes', 'listarFacturasPorAsignar', 'listarGuias', 'listarParaEntrega', 'listarPrestamos', 'valorBodega', 'listarPreciosPorConfirmar', 'historialPrecios', 'listarPesosPorConfirmar', 'listarColaCotizacion', 'analisisCompras', 'listarUsuarios', 'obrasVigentes', 'recepcionesParaDevolucion', 'listarDevolucionesProveedor', 'listarDevolucionesObra', 'motivosBaja', 'listarBajas', 'trabajadoresAsistencia', 'entregasParaDevolucion']);
 
 // Todo lo que ESCRIBE o envía archivos va por POST: la dirección de una llamada JSONP tiene
 // un largo máximo. Un PDF en base64 no cabía ("Error de red llamando a subirCotizacion") y un
@@ -2799,20 +2854,20 @@ async function cargarCuadreBodega() {
       Ingresos a precio de OC: ${pesosCL(res.valorIngresosOC)}. Valores a valor unitario de Inventario o último precio de OC.${res.sinFecha ? ' · ' + res.sinFecha + ' movimientos sin fecha no se cuentan.' : ''}
       Las salidas de EPP (desde el 14-12-2026) van en su propia columna.</p>
     <div style="overflow-x:auto"><table style="font-size:11px"><thead><tr><th>Código</th><th>Descripción</th><th>Inicial</th><th>+ Recepción</th><th>+ Dev. obra</th>
-      <th>− Entregas</th><th>− EPP</th><th>− Dev. proveedor</th><th>Conteo</th><th>Dif. conteo</th><th>Final</th><th>Dañado</th><th>Alertas</th></tr></thead>
+      <th>− Entregas</th><th>− EPP</th><th>− Bajas</th><th>− Dev. proveedor</th><th>Conteo</th><th>Dif. conteo</th><th>Final</th><th>Dañado</th><th>Alertas</th></tr></thead>
       <tbody>${res.filas.map(f => `<tr><td>${esc(f.codigo)}</td><td>${esc(f.descripcion)} <span style="color:#888">${esc(f.unidad)}</span></td><td>${f.inicial}</td>
-        <td>${f.recepciones}</td><td>${f.devObra}</td><td>${f.entregas}</td><td>${f.epp || ''}</td><td>${f.devProv}</td><td>${n(f.conteo)}</td>
+        <td>${f.recepciones}</td><td>${f.devObra}</td><td>${f.entregas}</td><td>${f.epp || ''}</td><td>${f.bajas || ''}</td><td>${f.devProv}</td><td>${n(f.conteo)}</td>
         <td style="${f.difConteo ? 'color:#c0392b;font-weight:bold' : ''}">${n(f.difConteo)}</td><td><b>${f.final}</b></td><td>${f.danado || ''}</td>
-        <td style="color:#c0392b">${f.alertas.map(esc).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="13" style="color:#888">Sin movimientos en el mes.</td></tr>'}</tbody></table></div>`;
+        <td style="color:#c0392b">${f.alertas.map(esc).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="14" style="color:#888">Sin movimientos en el mes.</td></tr>'}</tbody></table></div>`;
 }
 function descargarCuadreBodegaExcel() {
   if (!cuadreBodRes) { toast('Primero presiona Generar.'); return; }
   const r = cuadreBodRes, t = r.totales, wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Mes', 'Último cierre de conteo', 'Stock inicial $', 'Ingresos $', 'Salidas $', 'Diferencia conteo $', 'Stock final $'],
     [r.mes, r.corteConteo, t.inicial, t.ingresos, t.salidas, t.difConteo, t.final]]), 'Resumen');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Código', 'Descripción', 'Unidad', 'Inicial', 'Recepción', 'Dev. obra', 'Entregas', 'EPP', 'Dev. proveedor', 'Conteo',
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Código', 'Descripción', 'Unidad', 'Inicial', 'Recepción', 'Dev. obra', 'Entregas', 'EPP', 'Bajas', 'Dev. proveedor', 'Conteo',
     'Dif. conteo', 'Final', 'Dañado', 'Valor unitario', 'Alertas']].concat(r.filas.map(f => [f.codigo, f.descripcion, f.unidad, f.inicial, f.recepciones, f.devObra,
-    f.entregas, f.epp || 0, f.devProv, f.conteo, f.difConteo, f.final, f.danado, f.valorUnitario, f.alertas.join(' | ')]))), 'Artículos');
+    f.entregas, f.epp || 0, f.bajas || 0, f.devProv, f.conteo, f.difConteo, f.final, f.danado, f.valorUnitario, f.alertas.join(' | ')]))), 'Artículos');
   XLSX.writeFile(wb, 'Cuadre_bodega_' + r.mes + '.xlsx');
 }
 
@@ -4951,6 +5006,240 @@ document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+// ===================== REVISIÓN 1 (17-12-2026): EPP desde bodega, compra directa oficina, devolución desde obra, bajas =====================
+let trabajadoresV = null;
+async function cargarTrabajadoresV() {
+  if (trabajadoresV) return trabajadoresV;
+  const r = await callBackend('trabajadoresAsistencia', {});
+  trabajadoresV = r.ok ? r.data : [];
+  const dl = document.getElementById('lista-trabajadores');
+  if (dl) dl.innerHTML = trabajadoresV.map(t => `<option value="${escV(t.nombre)} · ${escV(t.rut)}">${escV(t.cargo)}</option>`).join('');
+  if (!r.ok) toast('No se pudo leer la lista de trabajadores: ' + (r.error || ''));
+  return trabajadoresV;
+}
+function trabajadorElegidoV(valor) {
+  const v = String(valor || '').trim();
+  const t = (trabajadoresV || []).find(x => v === x.nombre + ' · ' + x.rut || v.toUpperCase() === x.rut.toUpperCase());
+  if (t) return t;
+  const m = v.match(/^(.*?)\s*·\s*([0-9.\-kK]+)$/);
+  return m ? { nombre: m[1], rut: m[2] } : null;
+}
+function opcionesObrasV(conPrevencion) {
+  return (conPrevencion ? '<option value="PREVENCION">PREVENCIÓN (stock de Prevención)</option>' : '') +
+    (obrasVigentes || []).map(o => `<option value="${escV(o.codigo)}">${escV(o.codigo)} · ${escV(o.nombre)}</option>`).join('');
+}
+function lineaArticuloV(cont, clase) {
+  const d = document.createElement('div');
+  d.className = clase;
+  d.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-top:6px;flex-wrap:wrap';
+  d.innerHTML = `<div style="flex:1;min-width:220px;position:relative"><input class="lv-buscar" placeholder="Código o descripción" style="margin:0">
+      <div class="lv-sug" style="display:none;position:absolute;z-index:10;background:#fff;border:1px solid #ddd;width:100%;max-height:180px;overflow:auto"></div>
+      <div class="lv-stock" style="font-size:11px;color:#777"></div><input type="hidden" class="lv-cod"><input type="hidden" class="lv-nom"></div>
+    <input class="lv-cant" type="number" min="0" step="any" placeholder="Cant." style="max-width:80px;margin:0">
+    <button class="secondary" style="width:auto;margin:0;padding:4px 8px" onclick="this.parentElement.remove()">✕</button>`;
+  cont.appendChild(d);
+  buscadorArticuloV(d.querySelector('.lv-buscar'), d.querySelector('.lv-sug'), a => {
+    d.querySelector('.lv-cod').value = a.codigo; d.querySelector('.lv-nom').value = a.descripcion;
+    d.querySelector('.lv-stock').textContent = 'Stock oficina: ' + (a.stockActual ?? '—') + ' ' + (a.unidad || '') + ' · disponible ' + (a.disponible ?? '—');
+  });
+  return d;
+}
+function lineasArticuloV(cont) {
+  return [...cont.children].map(l => ({ codigo: l.querySelector('.lv-cod').value, nombre: l.querySelector('.lv-nom').value, cantidad: Number(l.querySelector('.lv-cant').value) || 0 }))
+    .filter(i => i.codigo && i.cantidad > 0);
+}
+
+/* ---- Salida de EPP desde bodega ---- */
+async function iniciarSalidaEPP() {
+  const sel = document.getElementById('sepp-obra');
+  if (!obrasVigentes.length) await cargarObrasVigentes();
+  if (sel && !sel.options.length) sel.innerHTML = opcionesObrasV(true);
+  const cont = document.getElementById('sepp-items');
+  if (cont && !cont.children.length) lineaArticuloV(cont, 'sepp-linea');
+  cargarTrabajadoresV();
+}
+async function registrarSalidaEPPUI(btn) {
+  const t = trabajadorElegidoV(document.getElementById('sepp-trab').value);
+  if (!t) { toast('Elige al trabajador de la lista (nombre · RUT).'); return; }
+  const items = lineasArticuloV(document.getElementById('sepp-items'));
+  if (!items.length) { toast('Agrega al menos un EPP con su cantidad.'); return; }
+  btn.disabled = true;
+  const r = await callBackend('registrarSalidaEPPBodega', { usuario: currentUser, obraCodigo: document.getElementById('sepp-obra').value, rut: t.rut, nombre: t.nombre, items });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast('Salida ' + r.idEntrega + ' registrada (' + r.registrados + ' línea(s)).' + (r.avisos && r.avisos.length ? ' Ojo: ' + r.avisos.join(' ') : ''));
+  document.getElementById('sepp-items').innerHTML = ''; lineaArticuloV(document.getElementById('sepp-items'), 'sepp-linea');
+  document.getElementById('sepp-trab').value = '';
+}
+
+/* ---- Compra directa de oficina ---- */
+function abrirCompraDirecta() {
+  const m = modalV(`<h3 style="margin-top:0">🛒 Compra directa de oficina (sin requisición)</h3>
+    <p style="font-size:12px;color:#555">Confort, café, papelería y artículos de oficina. La OC sale al centro de costo <b>OFICINA</b> (EMPGESGESOFI) y va directo a consumo:
+      al recibirla no entra a stock. Si el neto supera el tope, espera la validación de Carlos Braun y se emite al aprobarla.</p>
+    <div style="position:relative"><label style="font-size:11px">Proveedor<input id="cd-prov" placeholder="Nombre o RUT" style="margin:0"></label>
+      <div id="cd-prov-sug" style="display:none;position:absolute;z-index:10;background:#fff;border:1px solid #ddd;width:100%;max-height:180px;overflow:auto"></div></div>
+    <div id="cd-prov-ficha" style="font-size:11px;color:#777"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><label style="font-size:11px">Condición de pago<input id="cd-pago" placeholder="Contado" style="margin:0"></label>
+      <label style="font-size:11px">Fecha de entrega<input id="cd-fecha" type="date" style="margin:0"></label>
+      <label style="font-size:11px;flex:1">Motivo / observación<input id="cd-obs" style="margin:0"></label></div>
+    <table style="font-size:12px;margin-top:8px"><thead><tr><th>Descripción</th><th>Cant.</th><th>Unidad</th><th>Precio unit. neto</th><th></th></tr></thead><tbody id="cd-lineas"></tbody></table>
+    <button class="secondary" style="width:auto" onclick="lineaCompraDirecta()">+ Línea</button>
+    <div id="cd-total" style="text-align:right;font-weight:bold;margin:6px 0"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="secondary" style="width:auto" onclick="this.closest('[style*=fixed]').remove()">Cancelar</button>
+      <button class="primary" style="width:auto" onclick="emitirCompraDirectaUI(this)">Emitir OC</button></div>`, 760);
+  let t, prov = null;
+  const inp = m.querySelector('#cd-prov'), sug = m.querySelector('#cd-prov-sug');
+  inp.addEventListener('input', () => {
+    clearTimeout(t); prov = null; m.dataset.prov = '';
+    if (inp.value.trim().length < 2) { sug.style.display = 'none'; return; }
+    t = setTimeout(async () => {
+      const r = await callBackend('buscarProveedor', { termino: inp.value.trim() });
+      sug.innerHTML = (r.data || []).map((p, i) => `<div data-i="${i}" style="padding:6px;cursor:pointer;border-bottom:1px solid #eee;font-size:12px"><b>${escV(p['Nombre Proveedor'])}</b> ${escV(p['RUT'])} <span style="color:#777">${escV(p['Estado Validacion'] || '')}</span></div>`).join('') || '<div style="padding:6px;color:#888">Sin resultados</div>';
+      sug.style.display = 'block';
+      sug.querySelectorAll('[data-i]').forEach(d => d.onclick = () => {
+        prov = r.data[+d.dataset.i]; inp.value = prov['Nombre Proveedor']; sug.style.display = 'none';
+        m.dataset.prov = JSON.stringify(prov);
+        m.querySelector('#cd-prov-ficha').textContent = [prov['RUT'], prov['Direccion'], prov['Correo Vendedor']].filter(Boolean).join(' · ');
+      });
+    }, 300);
+  });
+  lineaCompraDirecta();
+}
+function lineaCompraDirecta() {
+  const tb = document.getElementById('cd-lineas'), tr = document.createElement('tr');
+  tr.innerHTML = `<td><input class="cd-desc" style="margin:0" placeholder="Ej: Papel higiénico 4 rollos"></td><td><input class="cd-cant" type="number" min="0" step="any" style="margin:0;width:70px"></td>
+    <td><input class="cd-un" value="UN" style="margin:0;width:60px"></td><td><input class="cd-precio" type="number" min="0" step="any" style="margin:0;width:110px"></td>
+    <td><button class="secondary" style="width:auto;margin:0;padding:2px 8px" onclick="this.closest('tr').remove();totalCompraDirecta()">✕</button></td>`;
+  tr.querySelectorAll('input').forEach(i => i.addEventListener('input', totalCompraDirecta));
+  tb.appendChild(tr);
+}
+function lineasCompraDirectaV() {
+  return [...document.querySelectorAll('#cd-lineas tr')].map(tr => ({ descripcion: tr.querySelector('.cd-desc').value.trim(), cantidad: Number(tr.querySelector('.cd-cant').value) || 0,
+    unidad: tr.querySelector('.cd-un').value.trim() || 'UN', precioUnitario: Number(tr.querySelector('.cd-precio').value) || 0 })).filter(i => i.descripcion && i.cantidad > 0);
+}
+function totalCompraDirecta() {
+  const n = lineasCompraDirectaV().reduce((s, i) => s + i.cantidad * i.precioUnitario, 0);
+  document.getElementById('cd-total').textContent = 'Neto ' + pesosV(n) + ' · IVA ' + pesosV(n * 0.19) + ' · Total ' + pesosV(n * 1.19);
+}
+async function emitirCompraDirectaUI(btn) {
+  const m = btn.closest('[style*=fixed]'), prov = m.dataset.prov ? JSON.parse(m.dataset.prov) : null;
+  if (!prov) { toast('Elige el proveedor de la lista.'); return; }
+  const items = lineasCompraDirectaV();
+  if (!items.length) { toast('Agrega al menos una línea.'); return; }
+  btn.disabled = true;
+  const r = await callBackend('emitirOCDirecta', { usuario: currentUser, proveedor: prov['Nombre Proveedor'], rut: prov['RUT'], direccion: prov['Direccion'],
+    nombreVendedor: prov['Nombre Vendedor'], correoVendedor: prov['Correo Vendedor'], telefonoVendedor: prov['Telefono Vendedor'],
+    condicionPago: m.querySelector('#cd-pago').value, fechaEntrega: m.querySelector('#cd-fecha').value, observacion: m.querySelector('#cd-obs').value, items });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  m.remove();
+  if (r.validacion) toast('El neto (' + pesosV(r.neto) + ') supera el tope de ' + pesosV(r.tope) + ': quedó para validación de Carlos Braun (' + r.validacion + '). La OC se emite al aprobarla.');
+  else { toast('OC ' + r.nOC + ' emitida.'); if (r.pdf) window.open(r.pdf, '_blank'); }
+}
+
+/* ---- Devolución desde obra (mismo registro que Inventario Bodega) ---- */
+async function iniciarDevolucionObra() {
+  if (!obrasVigentes.length) await cargarObrasVigentes();
+  const sel = document.getElementById('devo-obra');
+  if (sel && sel.options.length <= 1) sel.innerHTML = '<option value="">— Elige la obra —</option>' + opcionesObrasV(false);
+  cargarDevolucionesObraLista();
+}
+async function buscarEntregasDevolucion() {
+  const obra = document.getElementById('devo-obra').value, caja = document.getElementById('devo-lineas');
+  if (!obra) { toast('Elige la obra.'); return; }
+  caja.innerHTML = 'Buscando…';
+  const r = await callBackend('entregasParaDevolucion', { obra, termino: document.getElementById('devo-buscar').value });
+  if (!r.ok) { caja.innerHTML = '<p style="color:#c0392b">' + escV(r.error) + '</p>'; return; }
+  if (!r.data.length) { caja.innerHTML = '<p style="color:#888">Esa obra no tiene entregas con saldo por devolver.</p>'; return; }
+  const porEnt = {};
+  r.data.forEach(l => (porEnt[l.idEntrega] = porEnt[l.idEntrega] || []).push(l));
+  caja.innerHTML = Object.keys(porEnt).map(id => `<div class="devo-ent" data-id="${escV(id)}" style="border:1px solid #ddd;border-radius:8px;padding:8px;margin-top:8px">
+      <b>${escV(id)}</b> · ${escV(porEnt[id][0].fecha)} · ${escV(porEnt[id][0].nReq)} · recibió ${escV(porEnt[id][0].recibidoPor || '')}
+      <table style="font-size:12px"><tr><th>Código</th><th>Descripción</th><th>Por devolver</th><th>Devuelve</th></tr>
+      ${porEnt[id].map(l => `<tr><td>${escV(l.codigo)}</td><td>${escV(l.descripcion)}</td><td>${l.pendiente} ${escV(l.unidad)}</td>
+        <td><input class="devo-cant" data-cod="${escV(l.codigo)}" type="number" min="0" max="${l.pendiente}" step="any" style="margin:0;width:80px"></td></tr>`).join('')}</table>
+      <button class="primary" style="width:auto;margin:6px 0 0" onclick="registrarDevolucionObraUI(this)">Registrar devolución de ${escV(id)}</button></div>`).join('');
+}
+async function registrarDevolucionObraUI(btn) {
+  const caja = btn.closest('.devo-ent');
+  const items = [...caja.querySelectorAll('.devo-cant')].map(i => ({ codigo: i.dataset.cod, cantidad: Number(i.value) || 0 })).filter(i => i.cantidad > 0);
+  if (!items.length) { toast('Indica cuánto se devuelve.'); return; }
+  const devuelve = document.getElementById('devo-devuelve').value.trim();
+  if (!devuelve) { toast('Indica quién devuelve.'); return; }
+  const f1 = document.querySelector('#devo-firma1 .ent-firma'), f2 = document.querySelector('#devo-firma2 .ent-firma');
+  if (Number(f1.dataset.trazos) < 3 || Number(f2.dataset.trazos) < 3) { toast('Faltan las firmas de quien devuelve y de quien recibe en bodega.'); return; }
+  btn.disabled = true;
+  const r = await callBackend('registrarDevolucionObraConPDF', { usuario: currentUser, idEntrega: caja.dataset.id, items,
+    estadoMaterial: document.getElementById('devo-estado').value, devueltoPor: devuelve, observacion: document.getElementById('devo-obs').value,
+    firmaDevuelve: f1.toDataURL('image/png').split(',')[1], firmaRecibe: f2.toDataURL('image/png').split(',')[1] });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast('Devolución ' + r.idDevolucion + ' registrada' + (r.vuelveAStock ? ' (vuelve a stock)' : ' (dañado: no suma stock)') + '.' + (r.avisoPdf ? ' ' + r.avisoPdf : ''));
+  if (r.pdf) window.open(r.pdf, '_blank');
+  prepararFirma(document.getElementById('devo-firma1')); prepararFirma(document.getElementById('devo-firma2'));
+  document.getElementById('devo-obs').value = '';
+  buscarEntregasDevolucion(); cargarDevolucionesObraLista();
+}
+async function cargarDevolucionesObraLista() {
+  const caja = document.getElementById('devo-lista'); if (!caja) return;
+  const r = await callBackend('listarDevolucionesObra', {});
+  caja.innerHTML = (r.data || []).length ? '<table style="font-size:12px"><tr><th>N°</th><th>Fecha</th><th>Obra</th><th>Material</th><th>Estado</th><th>Devuelve</th><th>FOR-ADQ-009</th></tr>' +
+    r.data.map(d => `<tr><td>${escV(d.id)}</td><td>${escV(d.fecha)}</td><td>${escV(d.obra)}</td><td>${escV(d.lineas.join(', '))}</td><td>${escV(d.estado)}</td><td>${escV(d.devuelve)}</td>
+      <td>${d.pdf ? '<a href="' + escV(d.pdf) + '" target="_blank">PDF</a>' : '—'}</td></tr>`).join('') + '</table>' : '<span style="color:#888">Sin devoluciones todavía.</span>';
+}
+
+/* ---- Bajas ---- */
+let motivosBajaV = [];
+async function iniciarBajas() {
+  if (!motivosBajaV.length) {
+    const r = await callBackend('motivosBaja', {});
+    motivosBajaV = r.data || [];
+    document.getElementById('baj-motivo').innerHTML = motivosBajaV.map(m => `<option value="${m.codigo}">${escV(m.texto)}${m.validacion ? ' — la valida gerencia' : ''}</option>`).join('');
+  }
+  const cont = document.getElementById('baj-art');
+  if (!cont.children.length) {
+    const d = lineaArticuloV(cont, 'baj-linea');
+    d.querySelector('button').remove();
+  }
+  cambiarTipoBaja(); cargarBajasLista();
+}
+function cambiarTipoBaja() {
+  const epp = document.getElementById('baj-tipo').value === 'EPP', robo = document.getElementById('baj-motivo').value === 'ROBO';
+  document.getElementById('baj-trab-box').style.display = epp ? '' : 'none';
+  document.getElementById('baj-den-box').style.display = robo ? '' : 'none';
+  if (epp) cargarTrabajadoresV();
+}
+async function registrarBajaUI(btn) {
+  const art = lineasArticuloV(document.getElementById('baj-art'))[0];
+  if (!art) { toast('Elige el artículo y la cantidad.'); return; }
+  const tipo = document.getElementById('baj-tipo').value;
+  let t = null;
+  if (tipo === 'EPP') { t = trabajadorElegidoV(document.getElementById('baj-trab').value); if (!t) { toast('Elige al trabajador de la lista (nombre · RUT).'); return; } }
+  const archivo = document.getElementById('baj-foto').files[0];
+  btn.disabled = true;
+  const foto = archivo ? await fotoReducidaV(archivo) : null;
+  const r = await callBackend('registrarBaja', { usuario: currentUser, tipoArticulo: tipo, codigo: art.codigo, cantidad: art.cantidad,
+    motivo: document.getElementById('baj-motivo').value, detalle: document.getElementById('baj-detalle').value, nDenuncia: document.getElementById('baj-denuncia').value,
+    rut: t ? t.rut : '', nombre: t ? t.nombre : '', foto });
+  btn.disabled = false;
+  if (!r.ok) { toast(r.error); return; }
+  toast(r.validacion ? 'Baja ' + r.id + ' enviada a validación de Carlos Braun (' + r.validacion + '). El stock se descuenta al aprobarla.' : 'Baja ' + r.id + ' registrada y descontada del stock.');
+  document.getElementById('baj-art').innerHTML = ''; ['baj-detalle', 'baj-denuncia', 'baj-trab', 'baj-foto'].forEach(id => document.getElementById(id).value = '');
+  iniciarBajas();
+}
+async function cargarBajasLista() {
+  const r = await callBackend('listarBajas', {});
+  document.getElementById('baj-lista').innerHTML = (r.data || []).length ? '<table style="font-size:12px"><tr><th>N°</th><th>Fecha</th><th>Tipo</th><th>Artículo</th><th>Cant.</th><th>Motivo</th><th>Trabajador</th><th>Evidencia</th><th>Estado</th></tr>' +
+    r.data.map(b => `<tr><td>${escV(b.id)}</td><td>${escV(b.fecha)}</td><td>${escV(b.tipo)}</td><td>${escV(b.codigo)} ${escV(b.descripcion)}</td><td>${b.cantidad} ${escV(b.unidad)}</td>
+      <td>${escV(b.motivo)}${b.detalle ? '<br><span style="color:#777">' + escV(b.detalle) + '</span>' : ''}${b.denuncia ? '<br>Denuncia ' + escV(b.denuncia) : ''}</td><td>${escV(b.trabajador)}</td>
+      <td>${b.evidencia ? '<a href="' + escV(b.evidencia) + '" target="_blank">Foto</a>' : '—'}</td><td>${escV(b.estado)}</td></tr>`).join('') + '</table>' : '<span style="color:#888">Sin bajas registradas.</span>';
+}
+document.querySelectorAll('nav .tab').forEach(btn => btn.addEventListener('click', () => {
+  if (btn.dataset.view === 'entrega') { iniciarSalidaEPP(); iniciarDevolucionObra(); setTimeout(() => { prepararFirma(document.getElementById('devo-firma1')); prepararFirma(document.getElementById('devo-firma2')); }, 60); }
+  if (btn.dataset.view === 'bodegas') iniciarBajas();
+}));
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 
