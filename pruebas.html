@@ -493,12 +493,13 @@
     <!-- ===================== VISTA: GUÍAS DE DESPACHO PARA DEFONTANA (09-12-2026) ===================== -->
     <section id="view-guias" class="view hidden">
       <div class="card">
-        <h3>Guías de despacho (traslado a obra, no constituye venta)</h3>
-        <p style="font-size:12px; color:#555; margin:0 0 8px;">Cada entrega en obra que sale en un vehículo lleva guía (Res. Ex. SII 144: chofer, patente,
+        <h3>Guías de despacho (traslado a obra o entre bodegas, no constituye venta)</h3>
+        <p style="font-size:12px; color:#555; margin:0 0 8px;">Cada entrega en obra o traspaso entre bodegas que sale en un vehículo lleva guía (Res. Ex. SII 144: chofer, patente,
           destino y detalle). La app la prepara y <b>Defontana la emite</b> con sus folios: 1) crea la guía de la entrega, 2) marca las guías y
           «Descargar Excel para Defontana», 3) en Defontana: Ventas → Guía de despacho → Guía masiva → Acciones → Carga masiva, valida y emite,
-          4) anota aquí el folio. El N° de entrega va como identificador único: subir dos veces el mismo archivo no duplica guías.</p>
-        <h4 style="margin:8px 0 4px">1. Entregas sin guía</h4>
+          4) anota aquí el folio. El N° de entrega va como identificador único: subir dos veces el mismo archivo no duplica guías.
+          <b>Solo traslados sin venta (tipo 6).</b> Cualquier otra guía se hace directo en Defontana.</p>
+        <h4 style="margin:8px 0 4px">1. Entregas y traspasos sin guía</h4>
         <div id="gd-sin-guia" style="font-size:12px"></div>
         <h4 style="margin:12px 0 4px">2 y 4. Guías</h4>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -2635,21 +2636,22 @@ async function cargarGuias() {
   const optV = res.vehiculos.map(v => `<option value="${esc(v['Patente'])}">${esc(v['Patente'])}${v['Patente Carro'] ? ' + ' + esc(v['Patente Carro']) : ''} ${esc(v['Descripcion'] || '')}</option>`).join('');
   const optC = res.choferes.map(c => `<option value="${esc(c['RUT'])}">${esc(c['Nombre'])} (${esc(c['RUT'])})</option>`).join('');
   const dest = new Set(res.destinos.filter(d => d['Direccion'] && d['Comuna']).map(d => String(d['Centro de Costo'])));
-  // Tipo de traslado y de despacho: todas las opciones del SII; parte con lo de la configuración (17-12-2026)
+  const conDir = e => e.traspaso ? e.destinoOk : dest.has(String(e.centro));
+  // Tipo de traslado: solo 6, sin venta (Carlos, 24-12-2026). Tipo de despacho: opciones del SII; parte con lo de la configuración
   const cfgV = k => ((res.config || []).find(c => c.campo === k) || {}).valor || '';
   const optTipos = (lista, def) => (lista || []).map(t => `<option value="${esc(t[0])}" ${t[0] === def ? 'selected' : ''}>${esc(t[0])} · ${esc(t[1])}</option>`).join('');
   gdTipos = { traslado: res.tiposTraslado || [], despacho: res.tiposDespacho || [] };
   const optT = optTipos(res.tiposTraslado, cfgV('Tipo de Traslado')), optD = optTipos(res.tiposDespacho, cfgV('Tipo de Despacho'));
   document.getElementById('gd-sin-guia').innerHTML = res.entregasSinGuia.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Entrega</th><th>Obra</th><th>Vehículo</th><th>Chofer</th><th>Salida</th><th>Llegada</th><th>Tipo de traslado / despacho (SII)</th><th></th></tr></thead><tbody>` +
-    res.entregasSinGuia.map(e => `<tr data-ent="${esc(e.id)}"><td>${esc(e.id)}<br><span style="color:#888">${esc(e.fecha)} · ${esc(e.nReq)} · ${e.lineas} línea(s)</span></td>
-      <td>${esc(e.obra)}<br><span style="color:${dest.has(String(e.centro)) ? '#888' : '#c0392b'}">${esc(e.centro)}${dest.has(String(e.centro)) ? '' : ' · falta dirección'}</span></td>
+    res.entregasSinGuia.map(e => `<tr data-ent="${esc(e.id)}"><td>${esc(e.id)}<br><span style="color:#888">${[e.fecha, e.nReq].filter(Boolean).map(esc).join(' · ')} · ${e.lineas} línea(s)</span></td>
+      <td>${esc(e.obra)}<br><span style="color:${conDir(e) ? '#888' : '#c0392b'}">${esc(e.centro)}${conDir(e) ? '' : ' · falta dirección'}</span></td>
       <td><select class="gd-v" style="margin:0;min-width:110px"><option value="">—</option>${optV}</select></td>
       <td><select class="gd-c" style="margin:0;min-width:130px"><option value="">—</option>${optC}</select></td>
       <td><input type="date" class="gd-fs" value="${hoy}" style="margin:0;width:130px"><input type="time" class="gd-hs" value="${hora}" style="margin:0;width:90px"></td>
       <td><input type="date" class="gd-fl" value="${hoy}" style="margin:0;width:130px"></td>
       <td><select class="gd-tt" style="margin:0 0 4px;min-width:200px;font-size:11px">${optT}</select><br><select class="gd-td" style="margin:0;min-width:200px;font-size:11px">${optD}</select></td>
       <td><button class="secondary" style="width:auto;margin:0;padding:4px 8px" onclick="crearGuiaUI(this)">Crear guía</button></td></tr>`).join('') + '</tbody></table></div>'
-    : '<span style="color:#27ae60">Todas las entregas tienen guía.</span>';
+    : '<span style="color:#27ae60">Todas las entregas y traspasos tienen guía.</span>';
   const color = { 'POR EMITIR': '#d35400', 'EN ARCHIVO': '#2980b9', 'EMITIDA': '#27ae60', 'ANULADA': '#999' };
   document.getElementById('gd-guias').innerHTML = res.guias.length ? `<div style="overflow-x:auto"><table><thead><tr><th></th><th>Guía</th><th>Obra</th><th>Vehículo / chofer</th><th>Destino</th><th>Salida</th><th>Estado</th><th>Folio Defontana</th></tr></thead><tbody>` +
     res.guias.map(g => `<tr><td>${g.estado === 'EMITIDA' || g.estado === 'ANULADA' ? '' : `<input type="checkbox" class="gd-sel" value="${esc(g.id)}" style="width:auto;margin:0" ${g.estado === 'POR EMITIR' ? 'checked' : ''}>`}</td>
@@ -2667,7 +2669,7 @@ async function cargarGuias() {
     tabla('Destinos (dirección de cada obra)', 'destino', ['Centro de costo', 'Obra', 'Dirección', 'Comuna', 'Ciudad'], res.destinos, ['Centro de Costo', 'Obra', 'Direccion', 'Comuna', 'Ciudad']) +
     '<p style="color:#777">Para corregir uno, agrégalo de nuevo con la misma patente, RUT o centro de costo.</p>';
   document.getElementById('gd-config').innerHTML = '<table><thead><tr><th>Campo</th><th>Valor</th><th>Nota</th></tr></thead><tbody>' +
-    res.config.map(c => `<tr><td>${esc(c.campo)}${/Tipo de (Traslado|Despacho)/.test(c.campo) ? '<br><span style="color:#888;font-size:11px">valor por defecto; cada guía puede elegir otro</span>' : ''}</td><td>${c.campo === 'Tipo de Traslado' || c.campo === 'Tipo de Despacho'
+    res.config.map(c => `<tr><td>${esc(c.campo)}${c.campo === 'Tipo de Traslado' ? '<br><span style="color:#888;font-size:11px">fijo: solo traslados sin venta</span>' : c.campo === 'Tipo de Despacho' ? '<br><span style="color:#888;font-size:11px">valor por defecto; cada guía puede elegir otro</span>' : ''}</td><td>${c.campo === 'Tipo de Traslado' || c.campo === 'Tipo de Despacho'
         ? `<select data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:220px">${optTipos(c.campo === 'Tipo de Traslado' ? res.tiposTraslado : res.tiposDespacho, c.valor)}</select>`
         : `<input value="${esc(c.valor)}" data-campo="${esc(c.campo)}" onchange="guardarConfigGuiaUI(this)" style="margin:0;min-width:180px">`}</td>
       <td style="color:${/CONFIRMAR|COMPLETAR/.test(c.nota) ? '#d35400' : '#777'}">${esc(c.nota)}</td></tr>`).join('') + '</tbody></table>';
